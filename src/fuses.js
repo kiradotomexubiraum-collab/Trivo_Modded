@@ -71,4 +71,21 @@ function desligarIntegridade(caminho) {
   return "desligado";
 }
 
-module.exports = { estado, desligarIntegridade };
+/** Religa a conferência de integridade (desfaz desligarIntegridade).
+ *  Devolve "ja-ligado" | "ligado" | "removido" | "sem-fusivel". */
+function ligarIntegridade(caminho) {
+  const e = estado(caminho);
+  if (!e.achou) return "sem-fusivel";
+  if (e.valor === "ligado") return "ja-ligado";
+  if (e.valor === "removido") return "removido";
+  const fd = fs.openSync(caminho, "r+");
+  try {
+    fs.writeSync(fd, Buffer.from([LIGADO]), 0, 1, e.posicao);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (estado(caminho).valor !== "ligado") throw new Error("não consegui religar o fusível");
+  return "ligado";
+}
+
+module.exports = { estado, desligarIntegridade, ligarIntegridade };

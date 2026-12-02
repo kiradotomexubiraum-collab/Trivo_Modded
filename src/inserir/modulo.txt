@@ -1,17 +1,24 @@
 // >>> NEUTRON-NOVA:modulo >>>
 // Inserido por trivo-neutron-nova. Não edite à mão: rode o instalador de novo.
+// Este bloco não depende de nenhum nome do código do Trivo: tem os próprios require.
+const nn_fs = require("node:fs");
+const nn_path = require("node:path");
+const nn_electron = require("electron");
 const NEUTRON = {
     _cache: null,
     _quando: 0,
+    perfil(nome) {
+        return nn_path.join(nn_electron.app.getPath("userData"), nome);
+    },
     arquivo(nome) {
-        return node_path_1.default.join(electron_1.app.getPath("userData"), "temas", nome);
+        return nn_path.join(nn_electron.app.getPath("userData"), "temas", nome);
     },
     config() {
         if (this._cache && Date.now() - this._quando < 1000)
             return this._cache;
         let cfg = { existe: false, ativo: false, fundo: "" };
         try {
-            const lida = JSON.parse(node_fs_1.readFileSync(this.arquivo("neutron-nova.json"), "utf8"));
+            const lida = JSON.parse(nn_fs.readFileSync(this.arquivo("neutron-nova.json"), "utf8"));
             cfg = { existe: true, ativo: lida.ativo === true, fundo: typeof lida.fundo === "string" ? lida.fundo : "" };
         }
         catch { /* sem arquivo: tema não instalado */ }
@@ -20,13 +27,16 @@ const NEUTRON = {
         return cfg;
     },
     gravar(cfg) {
+        // o cache vale já: mesmo sem conseguir gravar, o tema obedece na sessão atual
+        this._cache = { existe: true, ativo: cfg.ativo, fundo: cfg.fundo };
+        this._quando = Date.now();
         try {
-            node_fs_1.mkdirSync(node_path_1.default.dirname(this.arquivo("x")), { recursive: true });
-            node_fs_1.writeFileSync(this.arquivo("neutron-nova.json"), JSON.stringify({ ativo: cfg.ativo, fundo: cfg.fundo }, null, 2), "utf8");
-            this._cache = { existe: true, ativo: cfg.ativo, fundo: cfg.fundo };
-            this._quando = Date.now();
+            nn_fs.mkdirSync(nn_path.dirname(this.arquivo("x")), { recursive: true });
+            nn_fs.writeFileSync(this.arquivo("neutron-nova.json"), JSON.stringify({ ativo: cfg.ativo, fundo: cfg.fundo }, null, 2), "utf8");
         }
-        catch { /* sem permissão: o tema só não lembra a escolha */ }
+        catch {
+            this._quando = Number.MAX_SAFE_INTEGER; // sem permissão: segura o valor em memória
+        }
     },
     fundoSeguro() {
         try {
@@ -39,7 +49,7 @@ const NEUTRON = {
     },
     ler(nome) {
         try {
-            return node_fs_1.readFileSync(this.arquivo(nome), "utf8");
+            return nn_fs.readFileSync(this.arquivo(nome), "utf8");
         }
         catch {
             return "";
@@ -53,23 +63,195 @@ const NEUTRON = {
     cssBarra() {
         return this.ler("neutron-nova-barra.css");
     },
+    /** Estilo do cartão "Neutron Nova" no seletor de temas (vale com o tema ligado ou não). */
+    cssCartao() {
+        return [
+            ".nn-previa{position:relative;overflow:hidden;flex:none;background:linear-gradient(135deg,#140d28,#3b1f7a)}",
+            ".nn-previa i{position:absolute;display:block;border-radius:4px}",
+            ".nn-previa i:nth-child(1){left:10%;top:15%;width:14%;height:70%;background:#b49cff}",
+            ".nn-previa i:nth-child(2){left:30%;top:15%;width:60%;height:32%;background:rgba(180,156,255,.6)}",
+            ".nn-previa i:nth-child(3){left:30%;top:53%;width:60%;height:32%;background:rgba(180,156,255,.3)}",
+            '[data-neutron-cartao][data-ativo="1"]{outline:2px solid #b49cff;outline-offset:-2px}',
+        ].join("\n");
+    },
+    /** Código que roda DENTRO da página (via executeJavaScript, que não esbarra na CSP). */
+    scriptCartao(ativo) {
+        return "(" + neutronPagina.toString() + ")(" + (ativo ? "true" : "false") + ");";
+    },
 };
-/** Libera só o que o tema precisa na CSP do servidor: a imagem de fundo e a fonte. */
+/** Roda na página. Põe um cartão "Neutron Nova" ao lado dos temas do Trivo (Configurações > Tema).
+ *  Acha o cartão "Brasa" pelo TEXTO (as classes do app mudam), clona e troca título, descrição e miniatura.
+ *  Avisa o processo principal escrevendo "__NEUTRON__:ligar" / "__NEUTRON__:desligar" no console. */
+function neutronPagina(ativoInicial) {
+    if (window.__neutronCartao) {
+        window.__neutronCartao.ativo(ativoInicial);
+        return;
+    }
+    var PREFIXO = "__NEUTRON__:";
+    var estado = { ativo: !!ativoInicial };
+    function avisar(msg) {
+        try { console.log(PREFIXO + msg); } catch (e) { }
+    }
+    function achaCartaoBrasa() {
+        var itens = document.querySelectorAll('button, [role="radio"], [role="button"], label, a, li, [tabindex]');
+        for (var i = 0; i < itens.length; i++) {
+            var el = itens[i];
+            if (el.hasAttribute("data-neutron-cartao")) continue;
+            var t = (el.textContent || "").trim();
+            if (t.length > 300 || t.indexOf("Brasa") !== 0) continue;
+            var cartao = el;
+            // sobe até o filho direto da grade (o pai que tem os 4 cartões)
+            while (cartao.parentElement && cartao.parentElement !== document.body && cartao.parentElement.children.length < 3) {
+                cartao = cartao.parentElement;
+            }
+            var grade = cartao.parentElement;
+            if (grade && grade.children.length >= 3) return { cartao: cartao, grade: grade };
+        }
+        return null;
+    }
+    function achaPrevia(cartao) {
+        var todos = cartao.querySelectorAll("*");
+        for (var i = 0; i < todos.length; i++) {
+            var el = todos[i];
+            if ((el.textContent || "").trim() !== "") continue;
+            var r = el.getBoundingClientRect();
+            if (r.width >= 40 && r.height >= 40) return el;
+        }
+        return null;
+    }
+    function caminho(raiz, alvo) {
+        var c = [];
+        var no = alvo;
+        while (no && no !== raiz) {
+            var pai = no.parentElement;
+            if (!pai) return null;
+            c.unshift(Array.prototype.indexOf.call(pai.children, no));
+            no = pai;
+        }
+        return no === raiz ? c : null;
+    }
+    function porCaminho(raiz, c) {
+        var no = raiz;
+        for (var i = 0; i < c.length; i++) no = no && no.children[c[i]];
+        return no || null;
+    }
+    function trocaTextos(raiz) {
+        var w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+        var nos = [];
+        while (w.nextNode()) { if (w.currentNode.nodeValue.trim()) nos.push(w.currentNode); }
+        if (nos[0]) nos[0].nodeValue = "Neutron Nova";
+        if (nos[1]) nos[1].nodeValue = "Roxo com imagem de fundo e vidro fosco.";
+        for (var i = 2; i < nos.length; i++) nos[i].nodeValue = "";
+    }
+    function novaPrevia(modelo) {
+        var d = document.createElement("div");
+        d.className = "nn-previa";
+        var r = modelo.getBoundingClientRect();
+        d.style.width = r.width + "px";
+        d.style.height = r.height + "px";
+        try { d.style.borderRadius = getComputedStyle(modelo).borderRadius; } catch (e) { }
+        for (var i = 0; i < 3; i++) d.appendChild(document.createElement("i"));
+        return d;
+    }
+    function definir(v) {
+        estado.ativo = !!v;
+        var n = document.querySelectorAll("[data-neutron-cartao]");
+        for (var i = 0; i < n.length; i++) n[i].setAttribute("data-ativo", estado.ativo ? "1" : "0");
+    }
+    function injetar() {
+        if (document.querySelector("[data-neutron-cartao]")) return;
+        var achado = achaCartaoBrasa();
+        if (!achado) return;
+        var cartao = achado.cartao;
+        var previa = achaPrevia(cartao);
+        var cam = previa ? caminho(cartao, previa) : null;
+        var copia = cartao.cloneNode(true);
+        trocaTextos(copia);
+        if (previa && cam && cam.length) {
+            var alvo = porCaminho(copia, cam);
+            if (alvo && alvo.parentNode) alvo.parentNode.replaceChild(novaPrevia(previa), alvo);
+        }
+        // o clone não pode nascer "selecionado" (se o Brasa estiver em uso quando abrirem as Configurações)
+        var estados = [copia].concat(Array.prototype.slice.call(copia.querySelectorAll("[aria-checked],[aria-pressed],[aria-current],[aria-selected]")));
+        estados.forEach(function (el) {
+            ["aria-checked", "aria-pressed", "aria-selected"].forEach(function (a) {
+                if (el.hasAttribute(a)) el.setAttribute(a, "false");
+            });
+            el.removeAttribute("aria-current");
+        });
+        copia.removeAttribute("id");
+        var comId = copia.querySelectorAll("[id]");
+        for (var i = 0; i < comId.length; i++) comId[i].removeAttribute("id");
+        copia.setAttribute("data-neutron-cartao", "1");
+        copia.setAttribute("data-ativo", estado.ativo ? "1" : "0");
+        achado.grade.appendChild(copia);
+    }
+    // um clique no nosso cartão liga o tema; um clique em qualquer outro tema desliga
+    document.addEventListener("click", function (e) {
+        var alvo = e.target && e.target.closest ? e.target.closest("[data-neutron-cartao]") : null;
+        if (alvo) {
+            e.preventDefault();
+            e.stopPropagation();
+            definir(true);
+            avisar("ligar");
+            return;
+        }
+        var nosso = document.querySelector("[data-neutron-cartao]");
+        if (!nosso || !nosso.parentElement || !estado.ativo) return;
+        var filho = e.target;
+        while (filho && filho.parentElement !== nosso.parentElement) filho = filho.parentElement;
+        if (filho && filho !== nosso) {
+            definir(false);
+            avisar("desligar");
+        }
+    }, true);
+    var agendado = false;
+    var obs = new MutationObserver(function (muts) {
+        if (agendado) return;
+        for (var i = 0; i < muts.length; i++) {
+            var add = muts[i].addedNodes;
+            for (var j = 0; j < add.length; j++) {
+                var n = add[j];
+                if (n.nodeType === 1 && n.textContent && n.textContent.indexOf("Brasa") !== -1) {
+                    agendado = true;
+                    requestAnimationFrame(function () { agendado = false; injetar(); });
+                    return;
+                }
+            }
+        }
+    });
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    window.__neutronCartao = {
+        ativo: definir,
+        dump: function () {
+            var a = achaCartaoBrasa();
+            var raiz = a ? (a.grade.parentElement || a.grade) : null;
+            return raiz ? raiz.outerHTML : "";
+        },
+    };
+    injetar();
+}
+/** Libera só o que o tema precisa na CSP do servidor: a imagem de fundo e a fonte.
+ *  Diretiva que não existe (e sem default-src) já é livre: não se cria, senão passaria a restringir. */
 function neutronAfrouxarCsp(valor) {
     const url = NEUTRON.fundoSeguro();
     const extras = {
         "img-src": ["data:", ...(url ? [url.origin] : [])],
         "font-src": ["https://fonts.gstatic.com"],
         "style-src": ["https://fonts.googleapis.com"],
+        "style-src-elem": ["https://fonts.googleapis.com"],
     };
     const mapa = new Map();
     for (const d of valor.split(";").map((s) => s.trim()).filter(Boolean)) {
         const [nome, ...v] = d.split(/\s+/);
         mapa.set(nome.toLowerCase(), v);
     }
-    const padrao = mapa.get("default-src") ?? [];
+    const padrao = mapa.get("default-src");
     for (const [nome, add] of Object.entries(extras)) {
-        const atual = (mapa.get(nome) ?? padrao).filter((x) => x !== "'none'");
+        const base = mapa.has(nome) ? mapa.get(nome) : nome === "style-src-elem" ? undefined : padrao;
+        if (!base)
+            continue; // sem regra para ela: já está livre
+        const atual = base.filter((x) => x !== "'none'");
         mapa.set(nome, [...new Set([...atual, ...add])]);
     }
     return [...mapa].map(([n, v]) => [n, ...v].join(" ")).join("; ");

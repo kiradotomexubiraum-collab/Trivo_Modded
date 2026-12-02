@@ -32,6 +32,17 @@ function limpar(src) {
 
 function contar(t, s) { return t.split(s).length - 1; }
 
+/** O bloco da janela usa `janela` e `barra`: precisam existir em criarJanela(), antes do ponto de encaixe. */
+function conferirNomes(src) {
+  const inicio = src.indexOf("function criarJanela(");
+  const corpo = src.slice(inicio, src.indexOf(ANCORAS.janela));
+  for (const nome of ["janela", "barra"]) {
+    if (!new RegExp(`\\b(?:const|let|var)\\s+${nome}\\b`).test(corpo)) {
+      throw new Error(`esta versão do Trivo é diferente do que o instalador conhece (não achei "${nome}" em criarJanela)`);
+    }
+  }
+}
+
 /** Devolve o janela.js com o tema encaixado. Lança um erro claro se a versão do Trivo for diferente. */
 function aplicar(origem) {
   const crlf = origem.includes("\r\n");
@@ -45,6 +56,7 @@ function aplicar(origem) {
   if (src.indexOf(ANCORAS.modulo) > src.indexOf(ANCORAS.csp) || src.indexOf(ANCORAS.csp) > src.indexOf("function criarJanela(")) {
     throw new Error("a ordem das funções no janela.js mudou; o instalador não sabe editar esta versão");
   }
+  conferirNomes(src);
   src = src.replace(ANCORAS.modulo, () => lerInserto("modulo.txt") + "\n" + ANCORAS.modulo);
   src = src.replace(ANCORAS.csp, () => lerInserto("csp.txt") + "\n" + ANCORAS.csp);
   src = src.replace(ANCORAS.janela, () => ANCORAS.janela + lerInserto("janela.txt") + "\n");

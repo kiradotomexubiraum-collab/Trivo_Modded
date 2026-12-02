@@ -2,17 +2,27 @@
     {
         let chavePagina = null;
         let chaveBarra = null;
-        const naOrigem = () => !janela.isDestroyed() &&
-            (0, sessao_1.pertenceAOrigem)(janela.webContents.getURL(), opcoes.origem);
+        // Só mexe na página do Trivo. Usa a checagem do próprio app quando existe; se não, cai no domínio.
+        const naOrigem = () => {
+            if (janela.isDestroyed())
+                return false;
+            const url = janela.webContents.getURL();
+            try {
+                if (typeof sessao_1 !== "undefined" && typeof sessao_1.pertenceAOrigem === "function" && typeof opcoes !== "undefined")
+                    return !!(0, sessao_1.pertenceAOrigem)(url, opcoes.origem);
+            }
+            catch { /* usa a checagem de domínio abaixo */ }
+            return /^https:\/\/([^/]*\.)?trivo\.app\.br(\/|$)/i.test(url);
+        };
         const colocarNaPagina = async () => {
-            if (!NEUTRON.config().ativo || !naOrigem())
+            if (chavePagina || !NEUTRON.config().ativo || !naOrigem())
                 return;
             const css = NEUTRON.css();
             if (css)
                 chavePagina = await janela.webContents.insertCSS(css).catch(() => null);
         };
         const colocarNaBarra = async () => {
-            if (!NEUTRON.config().ativo || barra.webContents.isDestroyed())
+            if (chaveBarra || !NEUTRON.config().ativo || barra.webContents.isDestroyed())
                 return;
             const css = NEUTRON.cssBarra();
             if (css)
@@ -26,17 +36,75 @@
             chavePagina = null;
             chaveBarra = null;
         };
+        // cartão "Neutron Nova" em Configurações > Tema (vale com o tema ligado ou desligado)
+        const colocarCartao = async () => {
+            if (!NEUTRON.config().existe || !naOrigem())
+                return;
+            await janela.webContents.insertCSS(NEUTRON.cssCartao()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptCartao(NEUTRON.config().ativo)).catch(() => null);
+        };
+        const avisarPagina = () => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents
+                .executeJavaScript("window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ")")
+                .catch(() => null);
+        };
+        const definirAtivo = async (ativo) => {
+            const cfg = NEUTRON.config();
+            if (!cfg.existe || cfg.ativo === ativo)
+                return;
+            NEUTRON.gravar({ ativo, fundo: cfg.fundo });
+            if (ativo)
+                await Promise.all([colocarNaPagina(), colocarNaBarra()]);
+            else
+                await tirar();
+            avisarPagina();
+        };
+        // F8 grava o HTML do seletor de temas (abra Configurações > Tema antes) para ajustar o cartão
+        const salvarDiagnosticoTema = async () => {
+            let html = "";
+            try {
+                html = await janela.webContents.executeJavaScript("window.__neutronCartao ? window.__neutronCartao.dump() : ''");
+            }
+            catch { /* sem página */ }
+            const texto = html || "<!-- não achei o seletor de temas: abra Configurações > Tema e aperte F8 de novo -->";
+            try {
+                nn_fs.writeFileSync(NEUTRON.perfil("diagnostico-tema.html"), texto, "utf8");
+            }
+            catch { /* sem permissão */ }
+        };
         janela.webContents.on("dom-ready", () => {
             chavePagina = null;
             void colocarNaPagina();
+            void colocarCartao();
         });
         barra.webContents.on("did-finish-load", () => {
             chaveBarra = null;
             void colocarNaBarra();
         });
-        // Ctrl+Shift+N liga e desliga o tema na hora, sem reiniciar. A escolha fica gravada.
+        // o cartão avisa pelo console: "__NEUTRON__:ligar" / "__NEUTRON__:desligar"
+        janela.webContents.on("console-message", (evento, nivel, mensagem) => {
+            const texto = evento && typeof evento.message === "string" ? evento.message : mensagem;
+            const marca = "__NEUTRON__:";
+            if (typeof texto !== "string" || !texto.startsWith(marca))
+                return;
+            const comando = texto.slice(marca.length);
+            if (comando === "ligar")
+                void definirAtivo(true);
+            else if (comando === "desligar")
+                void definirAtivo(false);
+        });
         janela.webContents.on("before-input-event", (evento, entrada) => {
-            if (entrada.type !== "keyDown" || !entrada.control || !entrada.shift || entrada.alt)
+            if (entrada.type !== "keyDown")
+                return;
+            if (entrada.key === "F8" && !entrada.control && !entrada.shift && !entrada.alt) {
+                evento.preventDefault();
+                void salvarDiagnosticoTema();
+                return;
+            }
+            // Ctrl+Shift+N liga e desliga o tema na hora, sem reiniciar. A escolha fica gravada.
+            if (!entrada.control || !entrada.shift || entrada.alt)
                 return;
             if (String(entrada.key).toLowerCase() !== "n")
                 return;
@@ -44,8 +112,7 @@
             const cfg = NEUTRON.config();
             if (!cfg.existe)
                 return;
-            NEUTRON.gravar({ ativo: !cfg.ativo, fundo: cfg.fundo });
-            void (cfg.ativo ? tirar() : Promise.all([colocarNaPagina(), colocarNaBarra()]));
+            void definirAtivo(!cfg.ativo);
         });
     }
     // <<< NEUTRON-NOVA:janela <<<
