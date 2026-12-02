@@ -1,0 +1,77 @@
+// >>> NEUTRON-NOVA:modulo >>>
+// Inserido por trivo-neutron-nova. Não edite à mão: rode o instalador de novo.
+const NEUTRON = {
+    _cache: null,
+    _quando: 0,
+    arquivo(nome) {
+        return node_path_1.default.join(electron_1.app.getPath("userData"), "temas", nome);
+    },
+    config() {
+        if (this._cache && Date.now() - this._quando < 1000)
+            return this._cache;
+        let cfg = { existe: false, ativo: false, fundo: "" };
+        try {
+            const lida = JSON.parse(node_fs_1.readFileSync(this.arquivo("neutron-nova.json"), "utf8"));
+            cfg = { existe: true, ativo: lida.ativo === true, fundo: typeof lida.fundo === "string" ? lida.fundo : "" };
+        }
+        catch { /* sem arquivo: tema não instalado */ }
+        this._cache = cfg;
+        this._quando = Date.now();
+        return cfg;
+    },
+    gravar(cfg) {
+        try {
+            node_fs_1.mkdirSync(node_path_1.default.dirname(this.arquivo("x")), { recursive: true });
+            node_fs_1.writeFileSync(this.arquivo("neutron-nova.json"), JSON.stringify({ ativo: cfg.ativo, fundo: cfg.fundo }, null, 2), "utf8");
+            this._cache = { existe: true, ativo: cfg.ativo, fundo: cfg.fundo };
+            this._quando = Date.now();
+        }
+        catch { /* sem permissão: o tema só não lembra a escolha */ }
+    },
+    fundoSeguro() {
+        try {
+            const url = new URL(this.config().fundo);
+            return url.protocol === "https:" ? url : null;
+        }
+        catch {
+            return null;
+        }
+    },
+    ler(nome) {
+        try {
+            return node_fs_1.readFileSync(this.arquivo(nome), "utf8");
+        }
+        catch {
+            return "";
+        }
+    },
+    css() {
+        const url = this.fundoSeguro();
+        return this.ler("neutron-nova.css")
+            .split("{{FUNDO_IMAGEM}}").join(url ? ', url("' + url.href + '")' : "");
+    },
+    cssBarra() {
+        return this.ler("neutron-nova-barra.css");
+    },
+};
+/** Libera só o que o tema precisa na CSP do servidor: a imagem de fundo e a fonte. */
+function neutronAfrouxarCsp(valor) {
+    const url = NEUTRON.fundoSeguro();
+    const extras = {
+        "img-src": ["data:", ...(url ? [url.origin] : [])],
+        "font-src": ["https://fonts.gstatic.com"],
+        "style-src": ["https://fonts.googleapis.com"],
+    };
+    const mapa = new Map();
+    for (const d of valor.split(";").map((s) => s.trim()).filter(Boolean)) {
+        const [nome, ...v] = d.split(/\s+/);
+        mapa.set(nome.toLowerCase(), v);
+    }
+    const padrao = mapa.get("default-src") ?? [];
+    for (const [nome, add] of Object.entries(extras)) {
+        const atual = (mapa.get(nome) ?? padrao).filter((x) => x !== "'none'");
+        mapa.set(nome, [...new Set([...atual, ...add])]);
+    }
+    return [...mapa].map(([n, v]) => [n, ...v].join(" ")).join("; ");
+}
+// <<< NEUTRON-NOVA:modulo <<<

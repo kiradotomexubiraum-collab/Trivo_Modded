@@ -1,0 +1,63 @@
+@import url("https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&display=swap");
+
+/* Neutron Nova para o Trivo.
+   Edite este arquivo à vontade (fica em %APPDATA%\Trivo\temas). Para ver a mudança: Ctrl+Shift+N duas vezes.
+   {{FUNDO_IMAGEM}} é trocado pelo instalador pela imagem de fundo escolhida. */
+
+/* tokens reais do Trivo */
+:root, :root[data-tema] {
+    /* fundos translúcidos pra imagem aparecer por trás */
+    --background: rgba(14, 9, 28, 0.38) !important;
+    --surface-sidebar: rgba(18, 12, 36, 0.48) !important;
+    --surface-raised: rgba(30, 20, 58, 0.62) !important;
+    --surface-input: rgba(255, 255, 255, 0.08) !important;
+
+    /* textos (no Trivo, --muted/--soft/--dim são COR DE TEXTO) */
+    --foreground: #f1ecff !important;
+    --muted: #cbbff2 !important;
+    --soft: #ddd3fa !important;
+    --dim: #a99bd8 !important;
+
+    /* linhas e bordas */
+    --line: rgba(150, 120, 240, 0.18) !important;
+    --line-strong: rgba(150, 120, 240, 0.38) !important;
+    --campo-borda: rgba(170, 140, 250, 0.55) !important;
+    --botao-borda: rgba(170, 140, 250, 0.55) !important;
+
+    /* acento roxo (--accent = --blue-light, --accent-strong = --blue) */
+    --blue: rgb(96, 62, 207) !important;
+    --blue-light: #b49cff !important;
+    --focus-ring: #b49cff !important;
+    --text-on-accent: #120a28 !important;
+}
+
+html, body { background-color: #0c0818 !important; }
+body {
+    /* escurecimento da imagem: mexa no 0.40 */
+    background-image: linear-gradient(rgba(0, 0, 0, 0.40), rgba(0, 0, 0, 0.40)){{FUNDO_IMAGEM}} !important;
+    background-size: cover !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-attachment: fixed !important;
+}
+
+body, button, input, textarea, select {
+    font-family: 'Quicksand', sans-serif !important;
+}
+
+/* vidro fosco nos painéis (as classes do app têm um hash na frente, por isso *=) */
+[class*="_sidebarColumn"], aside[class*="_painel"] {
+    backdrop-filter: blur(10px);
+}
+
+/* menus e popups continuam legíveis */
+[role="menu"], [role="listbox"], [role="dialog"],
+[data-radix-popper-content-wrapper] > * {
+    background-color: #1a1233 !important;
+    color: #f1ecff !important;
+}
+[role="menuitem"], [role="option"] { color: #f1ecff !important; }
+[role="menuitem"][data-highlighted], [role="option"][data-highlighted],
+[role="menuitem"]:hover, [role="option"]:hover {
+    background-color: rgba(96, 62, 207, 0.5) !important;
+}

@@ -1,0 +1,51 @@
+    // >>> NEUTRON-NOVA:janela >>>
+    {
+        let chavePagina = null;
+        let chaveBarra = null;
+        const naOrigem = () => !janela.isDestroyed() &&
+            (0, sessao_1.pertenceAOrigem)(janela.webContents.getURL(), opcoes.origem);
+        const colocarNaPagina = async () => {
+            if (!NEUTRON.config().ativo || !naOrigem())
+                return;
+            const css = NEUTRON.css();
+            if (css)
+                chavePagina = await janela.webContents.insertCSS(css).catch(() => null);
+        };
+        const colocarNaBarra = async () => {
+            if (!NEUTRON.config().ativo || barra.webContents.isDestroyed())
+                return;
+            const css = NEUTRON.cssBarra();
+            if (css)
+                chaveBarra = await barra.webContents.insertCSS(css).catch(() => null);
+        };
+        const tirar = async () => {
+            if (chavePagina && !janela.isDestroyed())
+                await janela.webContents.removeInsertedCSS(chavePagina).catch(() => { });
+            if (chaveBarra && !barra.webContents.isDestroyed())
+                await barra.webContents.removeInsertedCSS(chaveBarra).catch(() => { });
+            chavePagina = null;
+            chaveBarra = null;
+        };
+        janela.webContents.on("dom-ready", () => {
+            chavePagina = null;
+            void colocarNaPagina();
+        });
+        barra.webContents.on("did-finish-load", () => {
+            chaveBarra = null;
+            void colocarNaBarra();
+        });
+        // Ctrl+Shift+N liga e desliga o tema na hora, sem reiniciar. A escolha fica gravada.
+        janela.webContents.on("before-input-event", (evento, entrada) => {
+            if (entrada.type !== "keyDown" || !entrada.control || !entrada.shift || entrada.alt)
+                return;
+            if (String(entrada.key).toLowerCase() !== "n")
+                return;
+            evento.preventDefault();
+            const cfg = NEUTRON.config();
+            if (!cfg.existe)
+                return;
+            NEUTRON.gravar({ ativo: !cfg.ativo, fundo: cfg.fundo });
+            void (cfg.ativo ? tirar() : Promise.all([colocarNaPagina(), colocarNaBarra()]));
+        });
+    }
+    // <<< NEUTRON-NOVA:janela <<<

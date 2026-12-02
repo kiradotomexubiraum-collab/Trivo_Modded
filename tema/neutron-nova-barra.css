@@ -1,0 +1,8 @@
+/* Barra superior (a moldura da janela). Variáveis do barra.html do Trivo. */
+:root, :root[data-tema] {
+    --fundo: #140d28 !important;
+    --forte: #f1ecff !important;
+    --apagado: #b9a9e8 !important;
+    --acento: #a98bff !important;
+    --focus: #a98bff !important;
+}

@@ -1,0 +1,13 @@
+    // >>> NEUTRON-NOVA:csp >>>
+    sessao.webRequest.onHeadersReceived((detalhes, responder) => {
+        const cabecalhos = { ...detalhes.responseHeaders };
+        if (NEUTRON.config().existe) {
+            for (const nome of Object.keys(cabecalhos)) {
+                if (nome.toLowerCase() === "content-security-policy") {
+                    cabecalhos[nome] = cabecalhos[nome].map(neutronAfrouxarCsp);
+                }
+            }
+        }
+        responder({ responseHeaders: cabecalhos });
+    });
+    // <<< NEUTRON-NOVA:csp <<<
