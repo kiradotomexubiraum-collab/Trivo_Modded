@@ -1,40 +1,50 @@
 @import url("https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&display=swap");
 
-/* Neutron Nova para o Trivo.
-   Edite este arquivo à vontade (fica em %APPDATA%\Trivo\temas). Para ver a mudança: Ctrl+Shift+N duas vezes.
-   {{FUNDO_IMAGEM}} é trocado pelo instalador pela imagem de fundo escolhida. */
+/* Imagem de fundo: troque só esta linha para mudar a imagem */
+:root {
+    --fundo-imagem: url("https://i.vgy.me/nRrqd7.jpg");
+}
 
-/* tokens reais do Trivo */
-:root, :root[data-tema] {
-    /* fundos translúcidos pra imagem aparecer por trás */
+/* ===== ESCURO: roxo ===== */
+html:not([data-tema="claro"]) {
     --background: rgba(14, 9, 28, 0.38) !important;
     --surface-sidebar: rgba(18, 12, 36, 0.48) !important;
     --surface-raised: rgba(30, 20, 58, 0.62) !important;
     --surface-input: rgba(255, 255, 255, 0.08) !important;
-
-    /* textos (no Trivo, --muted/--soft/--dim são COR DE TEXTO) */
     --foreground: #f1ecff !important;
     --muted: #cbbff2 !important;
     --soft: #ddd3fa !important;
     --dim: #a99bd8 !important;
-
-    /* linhas e bordas */
     --line: rgba(150, 120, 240, 0.18) !important;
     --line-strong: rgba(150, 120, 240, 0.38) !important;
     --campo-borda: rgba(170, 140, 250, 0.55) !important;
     --botao-borda: rgba(170, 140, 250, 0.55) !important;
-
-    /* acento roxo (--accent = --blue-light, --accent-strong = --blue) */
     --blue: rgb(96, 62, 207) !important;
     --blue-light: #b49cff !important;
     --focus-ring: #b49cff !important;
     --text-on-accent: #120a28 !important;
 }
+html:not([data-tema="claro"]) body {
+    background-color: #0c0818 !important;
+    background-image: linear-gradient(rgba(0, 0, 0, 0.40), rgba(0, 0, 0, 0.40)), var(--fundo-imagem) !important;
+}
 
-html, body { background-color: #0c0818 !important; }
+/* ===== CLARO: mantém o texto escuro do Trivo ===== */
+html[data-tema="claro"] {
+    --background: rgba(244, 247, 250, 0.55) !important;
+    --surface-sidebar: rgba(255, 255, 255, 0.55) !important;
+    --surface-raised: rgba(255, 255, 255, 0.72) !important;
+    --surface-input: rgba(255, 255, 255, 0.6) !important;
+    --blue: #5b3fc4 !important;
+    --blue-light: #6a4fd6 !important;
+    --focus-ring: #6a4fd6 !important;
+}
+html[data-tema="claro"] body {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)), var(--fundo-imagem) !important;
+}
+
+/* ===== COMUM ===== */
 body {
-    /* escurecimento da imagem: ajuste no menu Neutron Nova (Configurações) ou troque o 0.4 aqui */
-    background-image: linear-gradient(rgba(0, 0, 0, var(--nn-escurecer, 0.4)), rgba(0, 0, 0, var(--nn-escurecer, 0.4))){{FUNDO_IMAGEM}} !important;
     background-size: cover !important;
     background-position: center !important;
     background-repeat: no-repeat !important;
@@ -45,19 +55,30 @@ body, button, input, textarea, select {
     font-family: 'Quicksand', sans-serif !important;
 }
 
-/* vidro fosco nos painéis (as classes do app têm um hash na frente, por isso *=) */
+/* vidro fosco nos painéis */
 [class*="_sidebarColumn"], aside[class*="_painel"] {
     backdrop-filter: blur(10px);
 }
 
-/* menus e popups continuam legíveis */
-[role="menu"], [role="listbox"], [role="dialog"],
-[data-radix-popper-content-wrapper] > * {
+/* menus e popups: escuro */
+html:not([data-tema="claro"]) [role="menu"],
+html:not([data-tema="claro"]) [role="listbox"],
+html:not([data-tema="claro"]) [role="dialog"],
+html:not([data-tema="claro"]) [data-radix-popper-content-wrapper] > * {
     background-color: #1a1233 !important;
     color: #f1ecff !important;
 }
-[role="menuitem"], [role="option"] { color: #f1ecff !important; }
-[role="menuitem"][data-highlighted], [role="option"][data-highlighted],
-[role="menuitem"]:hover, [role="option"]:hover {
-    background-color: rgba(96, 62, 207, 0.5) !important;
+
+/* menus e popups: claro */
+html[data-tema="claro"] [role="menu"],
+html[data-tema="claro"] [role="listbox"],
+html[data-tema="claro"] [role="dialog"],
+html[data-tema="claro"] [data-radix-popper-content-wrapper] > * {
+    background-color: #ffffff !important;
+    color: #17202b !important;
+}
+
+[role="menuitem"]:hover, [role="option"]:hover,
+[role="menuitem"][data-highlighted], [role="option"][data-highlighted] {
+    background-color: rgba(96, 62, 207, 0.22) !important;
 }

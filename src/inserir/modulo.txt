@@ -237,7 +237,8 @@ function neutronAnimacoesPagina(ligado) {
     window.__neutronAnim = { ligar: ligar };
     ligar(ligado);
 }
-/** Diagnóstico F7. Devolve o ESQUELETO do layout: só tags, nomes de classes e de atributos.
+/** Diagnóstico F7. Devolve o ESQUELETO do layout: tags, nomes de classes e de atributos, os valores dos atributos
+ *  de <html>/<body> (flags do app) e, nos contêineres grandes, só a cor de fundo/blur/posição.
  *  Nunca inclui texto, ids, links, valores de campos nem rótulos (aria-label/title/alt): conversas e nomes não saem.
  *  Números longos nas classes viram "#". Irmãos repetidos (mensagens, membros) são resumidos. */
 function neutronEsqueleto() {
@@ -251,14 +252,35 @@ function neutronEsqueleto() {
     function mascara(v) {
         return String(v).replace(/\d{5,}/g, "#");
     }
-    function atributos(el) {
+    var NUNCA_VALOR = { "style": 1, "id": 1, "href": 1, "src": 1, "srcset": 1, "title": 1, "alt": 1, "value": 1, "placeholder": 1, "name": 1, "for": 1 };
+    // raiz = <html>/<body>: ali ficam as chaves do app (tema, "Movimento"...), então os valores aparecem (curtos, sem números longos)
+    function atributos(el, raiz) {
         var com = [], sem = [];
         for (var i = 0; i < el.attributes.length; i++) {
             var a = el.attributes[i];
-            if (COM_VALOR[a.name]) com.push(a.name + '="' + mascara(a.value) + '"');
+            var mostrar = COM_VALOR[a.name] || (raiz && !NUNCA_VALOR[a.name] && !/^aria-label/.test(a.name));
+            if (mostrar) com.push(mascara(a.name) + '="' + mascara(String(a.value).slice(0, 80)) + '"');
             else sem.push(mascara(a.name));
         }
         return com.concat(sem).join(" ");
+    }
+    // contêiner grande: cor de fundo e se tem blur/posição fixa (só estilo; ajuda a achar painéis translúcidos e modais)
+    function estiloGrande(el) {
+        var r = el.getBoundingClientRect();
+        if (r.width * r.height < 20000) return "";
+        var cs = getComputedStyle(el), nota = [];
+        var m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor || "");
+        if (m) {
+            var p = m[1].split(",").map(function (x) { return parseFloat(x); });
+            var alfa = p.length > 3 ? p[3] : 1;
+            if (alfa > 0) nota.push("bg=rgba(" + Math.round(p[0]) + "," + Math.round(p[1]) + "," + Math.round(p[2]) + "," + alfa + ")");
+        }
+        if (cs.backgroundImage && cs.backgroundImage !== "none") nota.push("bg-imagem");
+        var bf = cs.backdropFilter || cs.webkitBackdropFilter;
+        if (bf && bf !== "none") nota.push("blur");
+        if (cs.position === "fixed") nota.push("fixed");
+        if (!nota.length) return "";
+        return "  /* " + nota.join(" ") + " " + Math.round(r.width) + "x" + Math.round(r.height) + " */";
     }
     function assinatura(el) {
         return el.tagName + "|" + (el.getAttribute("class") || "") + "|" + (el.getAttribute("role") || "");
@@ -268,10 +290,10 @@ function neutronEsqueleto() {
         contados++;
         var recuo = new Array(nivel + 1).join("  ");
         var tag = el.tagName.toLowerCase();
-        var at = atributos(el);
+        var at = atributos(el, el === document.body);
         var filhos = Array.prototype.filter.call(el.children, function (c) { return !IGNORAR[c.tagName]; });
         var folha = !filhos.length || tag === "svg";
-        saida.push(recuo + "<" + tag + (at ? " " + at : "") + (folha ? " />" : ">"));
+        saida.push(recuo + "<" + tag + (at ? " " + at : "") + (folha ? " />" : ">") + estiloGrande(el));
         if (folha) return;
         if (nivel >= 40) { saida.push(recuo + "  ..."); return; }
         var i = 0;
@@ -289,7 +311,7 @@ function neutronEsqueleto() {
     var saida = [
         "<!-- Neutron Nova: esqueleto do layout. Sem textos nem valores pessoais: so nomes de classes e atributos. -->",
         "<!-- janela " + window.innerWidth + "x" + window.innerHeight + " -->",
-        "<html " + atributos(document.documentElement) + ">",
+        "<html " + atributos(document.documentElement, true) + ">",
     ];
     percorrer(document.body, 1, saida);
     if (contados >= LIMITE) saida.push("<!-- cortado em " + LIMITE + " elementos -->");
