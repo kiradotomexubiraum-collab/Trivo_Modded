@@ -6,13 +6,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const cp = require("node:child_process");
-const readline = require("node:readline/promises");
+const crypto = require("node:crypto");
+const readline = require("node:readline");
 const asar = require("./asar");
 const fuses = require("./fuses");
 const patch = require("./patch");
 
 const JANELA = "dist/main/janela.js";
 const TEMA_DIR = path.join(__dirname, "..", "tema");
+const ARQUIVOS_TEMA = ["neutron-nova.css", "neutron-nova-barra.css", "neutron-nova-animacoes.css"];
+// Versões antigas dos CSS (hash). Se o arquivo do usuário for idêntico a uma delas, ele nunca foi editado
+// e pode ser atualizado em silêncio; qualquer outro conteúdo é edição do usuário e é respeitado.
+const CSS_ANTERIORES = { "neutron-nova.css": ["e4fc90533f25ec95ccbc373c3f65611d2d72ade1"] };
+const sha1 = (b) => crypto.createHash("sha1").update(b).digest("hex");
 
 // ---------- utilidades ----------
 function lerArgs(argv) {
@@ -29,14 +35,35 @@ function lerArgs(argv) {
   return a;
 }
 
+const cor = (n, t) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${n}m${t}\x1b[0m` : t);
+const verde = (t) => cor(32, t), amarelo = (t) => cor(33, t), vermelho = (t) => cor(31, t), negrito = (t) => cor(1, t);
+
+// Lê uma linha por vez. Guarda em fila as linhas que chegam antes da pergunta (entrada colada/redirecionada)
+// e, se a entrada acabar, responde vazio (= Enter) em vez de travar.
 let rl = null;
-async function perguntar(texto) {
-  if (!rl) rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return (await rl.question(texto)).trim();
+const fila = [];
+let espera = null;
+let entradaFechada = false;
+function abrirEntrada() {
+  rl = readline.createInterface({ input: process.stdin, terminal: false });
+  rl.on("line", (l) => { if (espera) { const r = espera; espera = null; r(l); } else fila.push(l); });
+  rl.on("close", () => { entradaFechada = true; if (espera) { const r = espera; espera = null; r(null); } });
 }
-async function confirmar(texto, args) {
+async function perguntar(texto) {
+  if (!rl) abrirEntrada();
+  process.stdout.write(texto);
+  let linha;
+  if (fila.length) linha = fila.shift();
+  else if (entradaFechada) linha = null;
+  else linha = await new Promise((res) => { espera = res; });
+  return (linha === null ? "" : linha).trim();
+}
+/** Pergunta sim/não. Enter vale o `padrao`. Com --sim responde sim a tudo. */
+async function sn(texto, padrao, args) {
   if (args.sim) return true;
-  return /^s/i.test(await perguntar(`${texto} (s/n) `));
+  const r = (await perguntar(`${texto} ${padrao ? "[S/n]" : "[s/N]"} `)).toLowerCase();
+  if (!r) return padrao;
+  return r.startsWith("s") || r.startsWith("y");
 }
 
 const existe = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
@@ -77,7 +104,7 @@ function trivoRodando() {
 async function garantirFechado(args) {
   if (!trivoRodando()) return;
   console.log("O Trivo está aberto (olhe também o ícone perto do relógio).");
-  if (!(await confirmar("Posso fechar o Trivo agora?", args))) throw new Error("feche o Trivo e rode de novo.");
+  if (!(await sn("Posso fechar o Trivo agora?", true, args))) throw new Error("feche o Trivo e rode de novo.");
   try { cp.execSync("taskkill /F /IM Trivo.exe", { stdio: "ignore" }); } catch { /* já fechou */ }
   await new Promise((r) => setTimeout(r, 1500));
   if (trivoRodando()) throw new Error("não consegui fechar o Trivo. Feche pelo Gerenciador de Tarefas.");
@@ -86,9 +113,36 @@ async function garantirFechado(args) {
 function lerConfig(perfil) {
   try { return JSON.parse(fs.readFileSync(path.join(perfil, "temas", "neutron-nova.json"), "utf8")); } catch { return null; }
 }
-function gravarConfig(perfil, cfg) {
+function gravarConfig(perfil, parcial) {
+  const atual = lerConfig(perfil) || {};
+  const cfg = {
+    ...atual, // preserva campos que este código não conhece (escurecer, cor...)
+    ativo: atual.ativo === true,
+    fundo: typeof atual.fundo === "string" ? atual.fundo : "",
+    animacoes: atual.animacoes !== false,
+    ...parcial,
+  };
   fs.mkdirSync(path.join(perfil, "temas"), { recursive: true });
   fs.writeFileSync(path.join(perfil, "temas", "neutron-nova.json"), JSON.stringify(cfg, null, 2), "utf8");
+}
+/** Copia os CSS do tema para o perfil. Arquivo que já existe só é trocado quando `sobrescrever`
+ *  (e a versão anterior vira .bak): assim uma reaplicação automática não apaga as suas edições. */
+function copiarTema(perfil, sobrescrever) {
+  const dir = path.join(perfil, "temas");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const nome of ARQUIVOS_TEMA) {
+    // readFileSync/writeFileSync (e não copyFileSync): funcionam com os arquivos de dentro do executável do pkg
+    const novo = fs.readFileSync(path.join(TEMA_DIR, nome));
+    const destino = path.join(dir, nome);
+    if (existe(destino)) {
+      const atual = fs.readFileSync(destino);
+      const intacto = (CSS_ANTERIORES[nome] || []).includes(sha1(atual)); // versão antiga, sem edições do usuário
+      if (!sobrescrever && !intacto) continue;
+      if (atual.equals(novo)) continue;
+      if (!intacto) fs.writeFileSync(destino + ".bak", atual);
+    }
+    fs.writeFileSync(destino, novo);
+  }
 }
 const arquivoEstado = (perfil) => path.join(perfil, "temas", "neutron-nova.estado.json");
 function lerEstado(perfil) {
@@ -146,8 +200,7 @@ async function instalar(args) {
 
   // arquivos do tema no perfil
   fs.mkdirSync(path.join(perfil, "temas"), { recursive: true });
-  // readFileSync/writeFileSync (e não copyFileSync): funcionam com os arquivos de dentro do executável do pkg
-  for (const nome of ["neutron-nova.css", "neutron-nova-barra.css"]) fs.writeFileSync(path.join(perfil, "temas", nome), fs.readFileSync(path.join(TEMA_DIR, nome)));
+  copiarTema(perfil, !args.silencioso);
   const anterior = lerConfig(perfil);
   let fundo = args.fundo !== undefined ? args.fundo : anterior ? anterior.fundo : "";
   if (args.fundo === undefined && !args.sim) {
@@ -156,7 +209,11 @@ async function instalar(args) {
   }
   if (fundo && !fundoValido(fundo)) { console.log("Esse link não é um https:// válido; vou ficar sem imagem."); fundo = ""; }
   // reaplicação automática (abrir) respeita um tema que o usuário tinha deixado desligado
-  gravarConfig(perfil, { ativo: args.silencioso && anterior ? anterior.ativo !== false : true, fundo });
+  gravarConfig(perfil, {
+    ativo: args.silencioso && anterior ? anterior.ativo !== false : true,
+    fundo,
+    animacoes: anterior && typeof anterior.animacoes === "boolean" ? anterior.animacoes : true,
+  });
 
   if (args.silencioso) return;
   console.log("\nPronto. Abra o Trivo.");
@@ -205,6 +262,14 @@ async function ligarDesligar(args, ativo) {
   console.log(`Tema ${ativo ? "ligado" : "desligado"}. Com o Trivo aberto, aperte Ctrl+Shift+N para aplicar agora; ao abrir de novo já vale.`);
 }
 
+async function animacoesLigarDesligar(args, ligado) {
+  const perfil = perfilDe(args);
+  const cfg = lerConfig(perfil);
+  if (!cfg) throw new Error("o tema não está instalado (não achei neutron-nova.json). Rode a instalação primeiro.");
+  gravarConfig(perfil, { animacoes: ligado });
+  console.log(`Animações ${ligado ? "ligadas" : "desligadas"}. Com o Trivo aberto, aperte Ctrl+Shift+N duas vezes para aplicar agora; ao abrir de novo já vale.`);
+}
+
 async function status(args) {
   const t = await acharTrivo(args);
   const perfil = perfilDe(args);
@@ -218,6 +283,10 @@ async function status(args) {
   const est = lerEstado(perfil);
   if (est && est.integridade) console.log(`Fusível antes do tema (guardado): ${est.integridade}`);
   console.log(`Tema ligado: ${cfg ? (cfg.ativo ? "sim" : "não") : "(sem configuração)"}${cfg && cfg.fundo ? `, imagem: ${cfg.fundo}` : ""}`);
+  if (cfg) console.log(`Animações: ${cfg.animacoes === false ? "desligadas" : "ligadas"}`);
+  if (bruto && patch.temMarca(bruto.toString("utf8"))) {
+    console.log(`Blocos do tema: ${patch.versaoInstalada(bruto.toString("utf8")) === patch.versaoAtual() ? "atualizados" : "versão antiga (use Instalar/Abrir para atualizar)"}`);
+  }
 }
 
 function iniciar(t, args) {
@@ -239,7 +308,8 @@ async function abrir(args) {
   let precisa = false;
   try {
     const bruto = asar.ler(asar.abrir(t.asar), JANELA);
-    precisa = !bruto || !patch.temMarca(bruto.toString("utf8"));
+    const js = bruto ? bruto.toString("utf8") : "";
+    precisa = !bruto || !patch.temMarca(js) || patch.versaoInstalada(js) !== patch.versaoAtual();
     if (!precisa && fuses.estado(t.exe).valor === "ligado") precisa = true; // exe novo com asar nosso: não abriria
   } catch (e) {
     console.log(`Não consegui conferir o Trivo (${e.message}).`);
@@ -248,7 +318,7 @@ async function abrir(args) {
     if (trivoRodando()) {
       console.log("O Trivo já está aberto; para reaplicar o tema, feche e abra por aqui.");
     } else {
-      console.log("O Trivo foi atualizado: reaplicando o tema...");
+      console.log("O tema precisa ser (re)aplicado: reaplicando...");
       try {
         await instalar({ ...args, pasta: t.pasta, sim: true, silencioso: true });
         console.log("Tema reaplicado.");
@@ -274,6 +344,142 @@ async function atalho(args) {
   cp.execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore" });
   console.log("Atalho criado na área de trabalho: \"Trivo (Neutron Nova)\".");
   console.log("Abra o Trivo por ele: depois de uma atualização o tema volta sozinho. Não mova nem apague este programa.");
+}
+
+const AMOSTRA = `function sessaoDoTrivo(o) {
+    const sessao = 1;
+    return sessao;
+}
+function criarJanela(opcoes) {
+    const janela = 1;
+    const barra = 2;
+    janela.webContents.on("did-finish-load", focarConteudo);
+    return janela;
+}
+`;
+/** Autoteste do programa empacotado: confere os arquivos embutidos e o encaixe do patch numa amostra. */
+function verificar() {
+  const falta = [];
+  for (const n of ARQUIVOS_TEMA) {
+    try { if (!fs.readFileSync(path.join(TEMA_DIR, n), "utf8").trim()) falta.push(n); } catch { falta.push(n); }
+  }
+  let aplicado = "";
+  try { aplicado = patch.aplicar(AMOSTRA); } catch (e) { falta.push("inserir/* (" + e.message + ")"); }
+  if (aplicado && !patch.temMarca(aplicado)) falta.push("inserir/*");
+  if (falta.length) throw new Error("arquivos embutidos com problema: " + falta.join(", "));
+  let versao = "?";
+  try { versao = require("../package.json").version; } catch { /* sem package.json embutido */ }
+  console.log(`Trivo Neutron Nova ${versao}: arquivos embutidos ok.`);
+}
+
+function situacao(t, perfil) {
+  const bruto = asar.ler(asar.abrir(t.asar), JANELA);
+  if (!bruto) throw new Error(`não achei ${JANELA} dentro do app.asar. Este não parece ser o Trivo Desktop.`);
+  const js = bruto.toString("utf8");
+  const marca = patch.temMarca(js);
+  return { marca, cfg: lerConfig(perfil), desatualizado: marca && patch.versaoInstalada(js) !== patch.versaoAtual() };
+}
+
+async function perguntarFundo(atual, args) {
+  if (args.fundo !== undefined) return args.fundo; // veio por --fundo
+  console.log("\nImagem de fundo (opcional): cole o link direto de uma imagem (https://...).");
+  for (;;) {
+    const r = await perguntar(`Link ${atual ? "[Enter mantém a atual; escreva 'nenhuma' para tirar]" : "[Enter para ficar sem imagem]"}: `);
+    if (!r) return atual;
+    if (/^(nenhuma|nenhum|remover)$/i.test(r)) return "";
+    if (fundoValido(r)) return r;
+    console.log(amarelo("Esse link não é um https:// válido. Tente de novo."));
+    if (args.sim) return atual;
+  }
+}
+
+async function primeiraInstalacao(t, perfil, args) {
+  console.log("\nO tema ainda não está instalado. O que eu vou fazer:");
+  console.log("  • guardar uma cópia do app.asar original (app.asar.original);");
+  console.log("  • inserir 3 blocos marcados NEUTRON-NOVA no dist/main/janela.js;");
+  console.log("  • desligar 1 byte do Trivo.exe (o fusível de integridade do Electron);");
+  console.log(`  • criar os arquivos do tema em ${path.join(perfil, "temas")}.`);
+  console.log("Dá para desfazer tudo depois, em \"Voltar ao Trivo original\".\n");
+  if (!(await sn("Instalar o tema agora?", true, args))) return console.log("Tudo bem, nada foi alterado.");
+  const fundo = await perguntarFundo("", args);
+  await instalar({ ...args, fundo, silencioso: true });
+  console.log(verde("\nPronto! Tema instalado."));
+  console.log("  Ctrl+Shift+N liga/desliga na hora; também aparece em Configurações > Tema.");
+  console.log("  Depois de uma atualização do Trivo, abra por aqui de novo: o tema volta sozinho.\n");
+  if (await sn("Abrir o Trivo agora?", true, args)) iniciar(t, args);
+}
+
+async function reaplicar(t, perfil, args) {
+  console.log(amarelo("\nO Trivo parece ter se atualizado: o tema saiu junto com a versão antiga."));
+  if (await sn("Reaplicar o tema agora?", true, args)) {
+    try {
+      await instalar({ ...args, silencioso: true });
+      console.log(verde("Tema reaplicado."));
+    } catch (e) {
+      console.log(vermelho(`Não deu para reaplicar: ${e.message}`));
+      console.log("O Trivo continua funcionando normalmente, só sem o tema.");
+    }
+  }
+  if (await sn("Abrir o Trivo agora?", true, args)) iniciar(t, args);
+}
+
+async function atualizarBlocos(t, perfil, args) {
+  console.log(amarelo("\nEste programa trouxe uma versão nova do tema; o Trivo ainda está com a anterior."));
+  if (!(await sn("Atualizar o tema agora?", true, args))) return;
+  try {
+    await instalar({ ...args, silencioso: true });
+    console.log(verde("Tema atualizado."));
+  } catch (e) {
+    console.log(vermelho(`Não deu para atualizar: ${e.message}`));
+  }
+}
+
+async function painel(t, perfil, args) {
+  for (;;) {
+    const cfg = lerConfig(perfil) || { ativo: false, fundo: "" };
+    const anim = cfg.animacoes !== false;
+    console.log(`\nTema instalado: ${cfg.ativo ? verde("LIGADO") : amarelo("DESLIGADO")}${cfg.fundo ? ", com imagem de fundo" : ", sem imagem de fundo"}; animações ${anim ? "ligadas" : "desligadas"}`);
+    console.log("  1) Abrir o Trivo");
+    console.log(`  2) ${cfg.ativo ? "Desligar" : "Ligar"} o tema`);
+    console.log(`  3) ${anim ? "Desligar" : "Ligar"} as animações`);
+    console.log("  4) Trocar a imagem de fundo");
+    console.log("  5) Voltar ao Trivo original (desinstalar)");
+    console.log("  6) Criar atalho \"Abrir\" na área de trabalho");
+    console.log("  0) Sair");
+    const r = (await perguntar("Escolha [1]: ")) || "1";
+    if (r === "1") return abrir(args);
+    if (r === "0") return;
+    if (r === "2") await ligarDesligar(args, !cfg.ativo);
+    else if (r === "3") await animacoesLigarDesligar(args, !anim);
+    else if (r === "4") {
+      const fundo = await perguntarFundo(cfg.fundo, { ...args, fundo: undefined });
+      gravarConfig(perfil, { fundo });
+      console.log("Imagem salva. Feche e abra o Trivo para ela aparecer.");
+    } else if (r === "5") {
+      if (!(await sn("Voltar ao Trivo original? O tema será removido.", false, args))) continue;
+      const limpar = await sn("Apagar também os arquivos do tema (CSS e configuração)?", false, args);
+      await voltar({ ...args, limpar });
+      return;
+    } else if (r === "6") {
+      try { await atalho(args); } catch (e) { console.log(vermelho(`Erro: ${e.message}`)); }
+    } else console.log("Não entendi. Digite um número do menu.");
+  }
+}
+
+/** O que roda ao abrir o programa sem argumentos: olha o estado e conduz, sempre pedindo confirmação. */
+async function assistente(args) {
+  if (process.platform === "win32" && process.stdout.isTTY) {
+    try { cp.execSync("chcp 65001", { stdio: "ignore" }); } catch { /* segue com o código de página atual */ }
+  }
+  console.log(negrito("\nTrivo Neutron Nova") + " - tema roxo para o Trivo Desktop\n");
+  const t = await acharTrivo(args);
+  const perfil = perfilDe(args);
+  console.log(`Trivo encontrado em: ${t.pasta}`);
+  const { marca, cfg, desatualizado } = situacao(t, perfil);
+  if (!marca && !cfg) return primeiraInstalacao(t, perfil, args);
+  if (!marca && cfg) return reaplicar(t, perfil, args);
+  if (desatualizado) await atualizarBlocos(t, perfil, args);
+  return painel(t, perfil, args);
 }
 
 async function menu(args) {
@@ -302,8 +508,14 @@ async function main() {
     else if (cmd === "status") await status(args);
     else if (cmd === "abrir") await abrir(args);
     else if (cmd === "atalho") await atalho(args);
-    else if (!cmd) await menu(args);
-    else throw new Error(`comando desconhecido: ${cmd}. Use: instalar | voltar | ligar | desligar | status | abrir | atalho`);
+    else if (cmd === "animacoes") {
+      if (!["ligar", "desligar"].includes(args._[1])) throw new Error("use: animacoes ligar | animacoes desligar");
+      await animacoesLigarDesligar(args, args._[1] === "ligar");
+    }
+    else if (cmd === "verificar") verificar();
+    else if (cmd === "menu") await menu(args);
+    else if (!cmd) await assistente(args);
+    else throw new Error(`comando desconhecido: ${cmd}. Use: instalar | voltar | ligar | desligar | animacoes | status | abrir | atalho | verificar | menu`);
   } catch (e) {
     console.error(`\nErro: ${e.message}${dicaDeErro(e)}`);
     process.exitCode = 1;
@@ -313,4 +525,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { instalar, voltar, status, abrir };
+module.exports = { instalar, voltar, status, abrir, verificar, animacoesLigarDesligar };

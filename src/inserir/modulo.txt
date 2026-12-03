@@ -16,27 +16,57 @@ const NEUTRON = {
     config() {
         if (this._cache && Date.now() - this._quando < 1000)
             return this._cache;
-        let cfg = { existe: false, ativo: false, fundo: "" };
+        let cfg = { existe: false, ativo: false, fundo: "", animacoes: true, escurecer: 0.4, cor: "" };
         try {
             const lida = JSON.parse(nn_fs.readFileSync(this.arquivo("neutron-nova.json"), "utf8"));
-            cfg = { existe: true, ativo: lida.ativo === true, fundo: typeof lida.fundo === "string" ? lida.fundo : "" };
+            cfg = { existe: true, ativo: lida.ativo === true, fundo: typeof lida.fundo === "string" ? lida.fundo : "", animacoes: lida.animacoes !== false, escurecer: neutronEscurecer(lida.escurecer), cor: neutronCor(lida.cor) };
         }
         catch { /* sem arquivo: tema não instalado */ }
         this._cache = cfg;
         this._quando = Date.now();
         return cfg;
     },
-    gravar(cfg) {
+    gravar(parcial) {
+        const atual = this.config();
+        const cfg = { ativo: atual.ativo, fundo: atual.fundo, animacoes: atual.animacoes, escurecer: atual.escurecer, cor: atual.cor, ...parcial };
         // o cache vale já: mesmo sem conseguir gravar, o tema obedece na sessão atual
-        this._cache = { existe: true, ativo: cfg.ativo, fundo: cfg.fundo };
+        this._cache = { existe: true, ativo: cfg.ativo, fundo: cfg.fundo, animacoes: cfg.animacoes, escurecer: cfg.escurecer, cor: cfg.cor };
         this._quando = Date.now();
         try {
             nn_fs.mkdirSync(nn_path.dirname(this.arquivo("x")), { recursive: true });
-            nn_fs.writeFileSync(this.arquivo("neutron-nova.json"), JSON.stringify({ ativo: cfg.ativo, fundo: cfg.fundo }, null, 2), "utf8");
+            nn_fs.writeFileSync(this.arquivo("neutron-nova.json"), JSON.stringify({ ativo: cfg.ativo, fundo: cfg.fundo, animacoes: cfg.animacoes, escurecer: cfg.escurecer, cor: cfg.cor }, null, 2), "utf8");
         }
         catch {
             this._quando = Number.MAX_SAFE_INTEGER; // sem permissão: segura o valor em memória
         }
+    },
+    /** Filtra o que a página mandou (o console da página é território não confiável): só chaves e valores conhecidos. */
+    validar(bruto) {
+        const r = {};
+        if (!bruto || typeof bruto !== "object")
+            return r;
+        if (typeof bruto.ativo === "boolean")
+            r.ativo = bruto.ativo;
+        if (typeof bruto.animacoes === "boolean")
+            r.animacoes = bruto.animacoes;
+        if (typeof bruto.fundo === "string") {
+            const f = bruto.fundo.trim();
+            try {
+                if (f === "" || (f.length <= 2000 && new URL(f).protocol === "https:"))
+                    r.fundo = f;
+            }
+            catch { /* link inválido: ignora */ }
+        }
+        if (typeof bruto.escurecer === "number" && bruto.escurecer >= 0 && bruto.escurecer <= 0.8)
+            r.escurecer = Math.round(bruto.escurecer * 100) / 100;
+        if (typeof bruto.cor === "string" && (bruto.cor === "" || /^#[0-9a-f]{6}$/i.test(bruto.cor)))
+            r.cor = bruto.cor.toLowerCase();
+        return r;
+    },
+    /** O que o menu na página precisa saber. */
+    cfgPagina() {
+        const c = this.config();
+        return { ativo: c.ativo, animacoes: c.animacoes, fundo: c.fundo, escurecer: c.escurecer, cor: c.cor };
     },
     fundoSeguro() {
         try {
@@ -56,12 +86,44 @@ const NEUTRON = {
         }
     },
     css() {
+        const base = this.ler("neutron-nova.css");
+        if (!base)
+            return "";
         const url = this.fundoSeguro();
-        return this.ler("neutron-nova.css")
-            .split("{{FUNDO_IMAGEM}}").join(url ? ', url("' + url.href + '")' : "");
+        return base.split("{{FUNDO_IMAGEM}}").join(url ? ', url("' + url.href + '")' : "") + "\n" + this.cssPersonalizado(this.config());
+    },
+    /** Escurecimento da imagem e cor de destaque escolhidos no menu (valem por cima do CSS do tema). */
+    cssPersonalizado(cfg) {
+        const partes = [":root{--nn-escurecer:" + cfg.escurecer + "}"];
+        if (cfg.cor) {
+            const n = parseInt(cfg.cor.slice(1), 16);
+            const cor = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            const claro = cor.map((c) => Math.round(c + (255 - c) * 0.5));
+            const rgb = (v) => v.join(", ");
+            partes.push(":root, :root[data-tema] { --blue: rgb(" + rgb(cor) + ") !important; --blue-light: rgb(" + rgb(claro) + ") !important; " +
+                "--focus-ring: rgb(" + rgb(claro) + ") !important; --campo-borda: rgba(" + rgb(claro) + ", 0.55) !important; " +
+                "--botao-borda: rgba(" + rgb(claro) + ", 0.55) !important; --line: rgba(" + rgb(claro) + ", 0.18) !important; " +
+                "--line-strong: rgba(" + rgb(claro) + ", 0.38) !important; }");
+        }
+        return partes.join("\n");
     },
     cssBarra() {
         return this.ler("neutron-nova-barra.css");
+    },
+    cssAnimacoes() {
+        return this.ler("neutron-nova-animacoes.css");
+    },
+    /** Script das animações que precisam de JS (marca o painel do usuário). */
+    scriptAnimacoes(ligado) {
+        return "(" + neutronAnimacoesPagina.toString() + ")(" + (ligado ? "true" : "false") + ");";
+    },
+    /** Menu "Neutron Nova" em Configurações (roda na página). */
+    scriptMenu() {
+        return "(" + neutronMenu.toString() + ")(" + JSON.stringify(this.cfgPagina()) + ");";
+    },
+    /** Script do diagnóstico F7: esqueleto do layout, sem textos. */
+    scriptEsqueleto() {
+        return "(" + neutronEsqueleto.toString() + ")();";
     },
     /** Estilo do cartão "Neutron Nova" no seletor de temas (vale com o tema ligado ou não). */
     cssCartao() {
@@ -71,7 +133,29 @@ const NEUTRON = {
             ".nn-previa i:nth-child(1){left:10%;top:15%;width:14%;height:70%;background:#b49cff}",
             ".nn-previa i:nth-child(2){left:30%;top:15%;width:60%;height:32%;background:rgba(180,156,255,.6)}",
             ".nn-previa i:nth-child(3){left:30%;top:53%;width:60%;height:32%;background:rgba(180,156,255,.3)}",
-            '[data-neutron-cartao][data-ativo="1"]{outline:2px solid #b49cff;outline-offset:-2px}',
+            '[data-neutron-cartao][data-ativo="1"]{outline:2px solid var(--blue-light,#b49cff);outline-offset:-2px}',
+            // menu "Neutron Nova" nas Configurações (usa as cores do app, com reserva)
+            ".nn-menu-corpo{display:flex;flex-direction:column;margin-top:12px}",
+            ".nn-menu-intro{margin:0 0 4px}",
+            ".nn-menu-linha{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--line,rgba(255,255,255,.14))}",
+            ".nn-menu-intro + .nn-menu-linha{border-top:0}",
+            ".nn-menu-texto{min-width:0;flex:1}",
+            ".nn-menu-tit{font-weight:600;color:var(--foreground,#fff)}",
+            ".nn-menu-desc{color:var(--muted,#bdb5d8);font-size:.9em;margin-top:2px}",
+            ".nn-menu-grupo{display:flex;flex-direction:column;gap:8px;align-items:flex-end;flex:none;width:min(320px,55%)}",
+            ".nn-menu-acoes{display:flex;gap:8px;align-items:center;justify-content:flex-end}",
+            ".nn-menu-aviso{color:var(--dim,#a99bd8);font-size:.85em;min-height:1em}",
+            ".nn-menu-valor{min-width:3.2em;text-align:right;color:var(--soft,#ddd3fa)}",
+            ".nn-menu-campo{width:100%;box-sizing:border-box;font:inherit;color:var(--foreground,#fff);background:var(--surface-input,rgba(255,255,255,.08));border:1px solid var(--campo-borda,rgba(170,140,250,.55));border-radius:10px;padding:8px 10px;outline:none}",
+            ".nn-menu-campo:focus{border-color:var(--blue-light,#b49cff);box-shadow:0 0 0 2px var(--focus-ring,#b49cff)}",
+            ".nn-menu-botao{font:inherit;color:var(--foreground,#fff);background:transparent;border:1px solid var(--botao-borda,rgba(170,140,250,.55));border-radius:10px;padding:7px 12px;cursor:pointer}",
+            ".nn-menu-botao:hover{background:var(--surface-raised,rgba(255,255,255,.08))}",
+            ".nn-menu-chave{flex:none;position:relative;width:44px;height:24px;padding:0;border-radius:999px;cursor:pointer;background:var(--surface-input,rgba(255,255,255,.1));border:1px solid var(--line-strong,rgba(255,255,255,.3))}",
+            ".nn-menu-chave::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--muted,#bdb5d8);transition:translate .18s ease,background-color .18s ease}",
+            '.nn-menu-chave[aria-checked="true"]{background:var(--blue,#603ecf);border-color:var(--blue-light,#b49cff)}',
+            '.nn-menu-chave[aria-checked="true"]::after{translate:20px 0;background:#fff}',
+            ".nn-menu-faixa{width:160px;accent-color:var(--blue-light,#b49cff)}",
+            ".nn-menu-cor{width:44px;height:30px;padding:0;border:1px solid var(--botao-borda,rgba(170,140,250,.55));border-radius:8px;background:transparent;cursor:pointer}",
         ].join("\n");
     },
     /** Código que roda DENTRO da página (via executeJavaScript, que não esbarra na CSP). */
@@ -79,6 +163,345 @@ const NEUTRON = {
         return "(" + neutronPagina.toString() + ")(" + (ativo ? "true" : "false") + ");";
     },
 };
+/** Roda na página (só com as animações ligadas). Acha o painel do usuário pelo NOME ACESSÍVEL dos botões:
+ *  a engrenagem de configurações é a âncora e os botões de áudio/volume (microfone, fones, mudo...) que
+ *  estão junto dela num painel baixo (até 120px) ganham data-nn-audio; o painel ganha data-nn-painel-usuario.
+ *  O CSS das animações faz os botões de áudio aparecerem só no hover do painel. Se não achar, não faz nada. */
+function neutronAnimacoesPagina(ligado) {
+    if (window.__neutronAnim) {
+        window.__neutronAnim.ligar(ligado);
+        return;
+    }
+    var AUDIO = /microfone|microphone|\bmic\b|mudo|silenc|mute|fone|headphone|headset|ensurdec|deafen|volume|[aá]udio|\bsom\b|sound/i;
+    var CONFIG = /onfigura|etting|juste/i;
+    var estado = { ligado: false, painel: null, timer: 0, obs: null, espera: 600 };
+    function rotulo(el) {
+        return (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
+    }
+    function clicaveis(raiz) {
+        return Array.prototype.slice.call(raiz.querySelectorAll('button, [role="button"], a'));
+    }
+    function limpar() {
+        var a = document.querySelectorAll("[data-nn-painel-usuario], [data-nn-audio]");
+        for (var i = 0; i < a.length; i++) {
+            a[i].removeAttribute("data-nn-painel-usuario");
+            a[i].removeAttribute("data-nn-audio");
+        }
+        estado.painel = null;
+    }
+    function acharPainel() {
+        var engrenagens = clicaveis(document).filter(function (el) { return CONFIG.test(rotulo(el)) && el.querySelector("svg"); });
+        for (var i = 0; i < engrenagens.length; i++) {
+            var gear = engrenagens[i];
+            var cont = gear.parentElement;
+            for (var nivel = 0; cont && nivel < 4; nivel++, cont = cont.parentElement) {
+                var r = cont.getBoundingClientRect();
+                if (r.height === 0 || r.height > 120) break; // grande demais: não é o painel do usuário
+                var audio = clicaveis(cont).filter(function (el) { return el !== gear && AUDIO.test(rotulo(el)); });
+                if (audio.length) return { painel: cont, audio: audio };
+            }
+        }
+        return null;
+    }
+    function marcar() {
+        estado.timer = 0;
+        if (!estado.ligado) return;
+        if (estado.painel && document.contains(estado.painel) && estado.painel.querySelector("[data-nn-audio]")) return;
+        var a = acharPainel();
+        estado.espera = a ? 600 : 2000; // não achou: tenta com menos frequência
+        if (!a) return;
+        limpar();
+        a.painel.setAttribute("data-nn-painel-usuario", "1");
+        a.audio.forEach(function (el) { el.setAttribute("data-nn-audio", "1"); });
+        estado.painel = a.painel;
+    }
+    function agendar() {
+        if (!estado.timer) estado.timer = setTimeout(marcar, estado.espera);
+    }
+    function ligar(v) {
+        v = !!v;
+        if (v === estado.ligado) return;
+        estado.ligado = v;
+        if (v) {
+            estado.obs = new MutationObserver(agendar);
+            estado.obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+            marcar();
+        } else {
+            if (estado.obs) estado.obs.disconnect();
+            estado.obs = null;
+            if (estado.timer) clearTimeout(estado.timer);
+            estado.timer = 0;
+            limpar();
+        }
+    }
+    window.__neutronAnim = { ligar: ligar };
+    ligar(ligado);
+}
+/** Diagnóstico F7. Devolve o ESQUELETO do layout: só tags, nomes de classes e de atributos.
+ *  Nunca inclui texto, ids, links, valores de campos nem rótulos (aria-label/title/alt): conversas e nomes não saem.
+ *  Números longos nas classes viram "#". Irmãos repetidos (mensagens, membros) são resumidos. */
+function neutronEsqueleto() {
+    var LIMITE = 6000;
+    var contados = 0;
+    var COM_VALOR = { "class": 1, "role": 1, "type": 1, "disabled": 1, "data-tema": 1, "data-state": 1, "data-side": 1,
+        "data-align": 1, "data-orientation": 1, "data-highlighted": 1, "aria-expanded": 1, "aria-checked": 1,
+        "aria-selected": 1, "aria-current": 1, "aria-pressed": 1, "aria-hidden": 1, "aria-haspopup": 1,
+        "aria-orientation": 1, "aria-disabled": 1 };
+    var IGNORAR = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, NOSCRIPT: 1, TEMPLATE: 1, HEAD: 1 };
+    function mascara(v) {
+        return String(v).replace(/\d{5,}/g, "#");
+    }
+    function atributos(el) {
+        var com = [], sem = [];
+        for (var i = 0; i < el.attributes.length; i++) {
+            var a = el.attributes[i];
+            if (COM_VALOR[a.name]) com.push(a.name + '="' + mascara(a.value) + '"');
+            else sem.push(mascara(a.name));
+        }
+        return com.concat(sem).join(" ");
+    }
+    function assinatura(el) {
+        return el.tagName + "|" + (el.getAttribute("class") || "") + "|" + (el.getAttribute("role") || "");
+    }
+    function percorrer(el, nivel, saida) {
+        if (contados >= LIMITE || IGNORAR[el.tagName]) return;
+        contados++;
+        var recuo = new Array(nivel + 1).join("  ");
+        var tag = el.tagName.toLowerCase();
+        var at = atributos(el);
+        var filhos = Array.prototype.filter.call(el.children, function (c) { return !IGNORAR[c.tagName]; });
+        var folha = !filhos.length || tag === "svg";
+        saida.push(recuo + "<" + tag + (at ? " " + at : "") + (folha ? " />" : ">"));
+        if (folha) return;
+        if (nivel >= 40) { saida.push(recuo + "  ..."); return; }
+        var i = 0;
+        while (i < filhos.length) {
+            var s = assinatura(filhos[i]);
+            var j = i;
+            while (j < filhos.length && assinatura(filhos[j]) === s) j++;
+            var grupo = j - i;
+            var mostrar = Math.min(grupo, 2);
+            for (var k = 0; k < mostrar; k++) percorrer(filhos[i + k], nivel + 1, saida);
+            if (grupo > mostrar) saida.push(recuo + "  <!-- +" + (grupo - mostrar) + " irmaos iguais ao anterior -->");
+            i = j;
+        }
+    }
+    var saida = [
+        "<!-- Neutron Nova: esqueleto do layout. Sem textos nem valores pessoais: so nomes de classes e atributos. -->",
+        "<!-- janela " + window.innerWidth + "x" + window.innerHeight + " -->",
+        "<html " + atributos(document.documentElement) + ">",
+    ];
+    percorrer(document.body, 1, saida);
+    if (contados >= LIMITE) saida.push("<!-- cortado em " + LIMITE + " elementos -->");
+    return saida.join("\n");
+}
+function neutronEscurecer(v) {
+    return typeof v === "number" && v >= 0 && v <= 0.8 ? Math.round(v * 100) / 100 : 0.4;
+}
+function neutronCor(v) {
+    return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "";
+}
+/** Roda na página. Acrescenta a seção "Neutron Nova" nas Configurações, logo depois da caixa "Tema":
+ *  tema, animações, imagem de fundo, escurecimento e cor de destaque. Acha a caixa pelo cartão "Brasa" (texto),
+ *  copia a aparência dela (classes) e usa as cores do próprio app. Fala com o processo principal pelo console:
+ *  "__NEUTRON__:cfg:{...}" com só o que mudou. */
+function neutronMenu(cfgInicial) {
+    if (window.__neutronMenu) {
+        window.__neutronMenu.atualizar(cfgInicial);
+        return;
+    }
+    var PREFIXO = "__NEUTRON__:cfg:";
+    var COR_PADRAO = "#603ecf";
+    var cfg = cfgInicial || {};
+    var refs = null;
+    function el(tag, cls, texto) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (texto !== undefined && texto !== null) e.textContent = texto;
+        return e;
+    }
+    function sincronizar() {
+        if (!refs) return;
+        refs.tema.setAttribute("aria-checked", cfg.ativo ? "true" : "false");
+        refs.anim.setAttribute("aria-checked", cfg.animacoes !== false ? "true" : "false");
+        if (document.activeElement !== refs.fundo) refs.fundo.value = cfg.fundo || "";
+        var pct = Math.round((typeof cfg.escurecer === "number" ? cfg.escurecer : 0.4) * 100);
+        refs.escurecer.value = String(pct);
+        refs.escurecerTexto.textContent = pct + "%";
+        refs.cor.value = cfg.cor || COR_PADRAO;
+    }
+    function enviar(parcial) {
+        try { console.log(PREFIXO + JSON.stringify(parcial)); } catch (e) { }
+        for (var k in parcial) if (Object.prototype.hasOwnProperty.call(parcial, k)) cfg[k] = parcial[k];
+        sincronizar();
+    }
+    function linha(titulo, desc, controle) {
+        var l = el("div", "nn-menu-linha");
+        var t = el("div", "nn-menu-texto");
+        t.appendChild(el("div", "nn-menu-tit", titulo));
+        if (desc) t.appendChild(el("div", "nn-menu-desc", desc));
+        l.appendChild(t);
+        l.appendChild(controle);
+        return l;
+    }
+    function chave(campo) {
+        var b = el("button", "nn-menu-chave");
+        b.type = "button";
+        b.setAttribute("role", "switch");
+        b.addEventListener("click", function () {
+            var atual = campo === "animacoes" ? cfg.animacoes !== false : !!cfg[campo];
+            var p = {};
+            p[campo] = !atual;
+            enviar(p);
+        });
+        return b;
+    }
+    function botao(texto, aoClicar) {
+        var b = el("button", "nn-menu-botao", texto);
+        b.type = "button";
+        b.addEventListener("click", aoClicar);
+        return b;
+    }
+    function semVazar(campo) {
+        // teclas digitadas aqui não podem disparar atalhos do app
+        ["keydown", "keyup", "keypress"].forEach(function (n) {
+            campo.addEventListener(n, function (e) { e.stopPropagation(); });
+        });
+    }
+    function validoHttps(v) {
+        try { return new URL(v).protocol === "https:"; } catch (e) { return false; }
+    }
+    function acharCaixaTema() {
+        var itens = document.querySelectorAll('button, [role="radio"], [role="button"], label, a, li, [tabindex]');
+        for (var i = 0; i < itens.length; i++) {
+            var it = itens[i];
+            if (it.closest("[data-neutron-menu]") || it.hasAttribute("data-neutron-cartao")) continue;
+            var t = (it.textContent || "").trim();
+            if (t.length > 300 || t.indexOf("Brasa") !== 0) continue;
+            var cartao = it;
+            while (cartao.parentElement && cartao.parentElement !== document.body && cartao.parentElement.children.length < 3) {
+                cartao = cartao.parentElement;
+            }
+            var grade = cartao.parentElement;
+            if (!grade || grade.children.length < 3) continue;
+            // a caixa é o primeiro ancestral com borda arredondada; se não houver, o pai da grade
+            var cx = grade.parentElement;
+            for (var n = 0; cx && n < 4; n++, cx = cx.parentElement) {
+                var cs = getComputedStyle(cx);
+                if (parseFloat(cs.borderTopWidth) > 0 && parseFloat(cs.borderTopLeftRadius) > 0) return { caixa: cx };
+            }
+            if (grade.parentElement) return { caixa: grade.parentElement };
+        }
+        return null;
+    }
+    function folhaTexto(raiz, texto) {
+        if (raiz.children.length === 0 && (raiz.textContent || "").trim() === texto) return raiz;
+        var todos = raiz.querySelectorAll("*");
+        for (var i = 0; i < todos.length; i++) {
+            if (todos[i].children.length === 0 && (todos[i].textContent || "").trim() === texto) return todos[i];
+        }
+        return null;
+    }
+    function injetar() {
+        if (document.querySelector("[data-neutron-menu]")) return;
+        var a = acharCaixaTema();
+        if (!a || !a.caixa.parentNode) return;
+        var novo = a.caixa.cloneNode(false);
+        novo.removeAttribute("id");
+        novo.setAttribute("data-neutron-menu", "1");
+        // título: cópia do bloco do título "Tema" (mantém o espaçamento do app)
+        var titulo = null;
+        var folha = folhaTexto(a.caixa, "Tema");
+        if (folha) {
+            var topo = folha;
+            while (topo.parentNode && topo.parentNode !== a.caixa) topo = topo.parentNode;
+            if (topo.parentNode === a.caixa) {
+                titulo = topo.cloneNode(true);
+                var f2 = folhaTexto(titulo, "Tema");
+                if (f2) f2.textContent = "Neutron Nova"; else titulo = null;
+            }
+        }
+        novo.appendChild(titulo || el("h3", "nn-menu-tit", "Neutron Nova"));
+        var corpo = el("div", "nn-menu-corpo");
+        corpo.appendChild(el("div", "nn-menu-desc nn-menu-intro", "Ajustes do tema Neutron Nova. Estas escolhas valem só neste aparelho."));
+        var r = {};
+        r.tema = chave("ativo");
+        corpo.appendChild(linha("Tema Neutron Nova", "Liga ou desliga o tema roxo (atalho: Ctrl+Shift+N).", r.tema));
+        r.anim = chave("animacoes");
+        corpo.appendChild(linha("Animações", "Engrenagem que gira, botões de áudio no hover, menus suaves.", r.anim));
+        // imagem de fundo
+        var grupo = el("div", "nn-menu-grupo");
+        r.fundo = el("input", "nn-menu-campo");
+        r.fundo.type = "text";
+        r.fundo.placeholder = "https://...  (link direto da imagem)";
+        r.fundo.setAttribute("spellcheck", "false");
+        r.fundo.setAttribute("autocomplete", "off");
+        semVazar(r.fundo);
+        var aviso = el("div", "nn-menu-aviso");
+        function aplicarFundo() {
+            var v = r.fundo.value.trim();
+            if (!validoHttps(v)) { aviso.textContent = "Cole um link que comece com https://"; return; }
+            aviso.textContent = "Aplicando... a página pode recarregar.";
+            enviar({ fundo: v });
+        }
+        r.fundo.addEventListener("keydown", function (e) { if (e.key === "Enter") aplicarFundo(); });
+        var acoes = el("div", "nn-menu-acoes");
+        acoes.appendChild(botao("Aplicar", aplicarFundo));
+        acoes.appendChild(botao("Remover", function () { r.fundo.value = ""; aviso.textContent = ""; enviar({ fundo: "" }); }));
+        grupo.appendChild(r.fundo);
+        grupo.appendChild(acoes);
+        grupo.appendChild(aviso);
+        corpo.appendChild(linha("Imagem de fundo", "Link direto de uma imagem (https). Remover deixa só as cores.", grupo));
+        // escurecimento
+        var g2 = el("div", "nn-menu-acoes");
+        r.escurecer = el("input", "nn-menu-faixa");
+        r.escurecer.type = "range";
+        r.escurecer.min = "0";
+        r.escurecer.max = "80";
+        r.escurecer.step = "5";
+        r.escurecerTexto = el("span", "nn-menu-valor", "");
+        r.escurecer.addEventListener("input", function () { r.escurecerTexto.textContent = r.escurecer.value + "%"; });
+        r.escurecer.addEventListener("change", function () { enviar({ escurecer: Number(r.escurecer.value) / 100 }); });
+        g2.appendChild(r.escurecer);
+        g2.appendChild(r.escurecerTexto);
+        corpo.appendChild(linha("Escurecimento da imagem", "Quanto a imagem de fundo é escurecida para o texto ficar legível.", g2));
+        // cor
+        var g3 = el("div", "nn-menu-acoes");
+        r.cor = el("input", "nn-menu-cor");
+        r.cor.type = "color";
+        r.cor.addEventListener("change", function () { enviar({ cor: r.cor.value }); });
+        g3.appendChild(r.cor);
+        g3.appendChild(botao("Restaurar", function () { enviar({ cor: "" }); }));
+        corpo.appendChild(linha("Cor de destaque", "Botões, seleção e linhas. Restaurar volta ao roxo.", g3));
+        novo.appendChild(corpo);
+        a.caixa.parentNode.insertBefore(novo, a.caixa.nextSibling);
+        refs = r;
+        sincronizar();
+    }
+    var agendado = false;
+    var obs = new MutationObserver(function (muts) {
+        if (agendado) return;
+        for (var i = 0; i < muts.length; i++) {
+            var add = muts[i].addedNodes;
+            for (var j = 0; j < add.length; j++) {
+                var n = add[j];
+                if (n.nodeType === 1 && n.textContent && n.textContent.indexOf("Brasa") !== -1) {
+                    agendado = true;
+                    requestAnimationFrame(function () { agendado = false; injetar(); });
+                    return;
+                }
+            }
+        }
+    });
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    window.__neutronMenu = {
+        atualizar: function (nova) {
+            if (nova) for (var k in nova) if (Object.prototype.hasOwnProperty.call(nova, k)) cfg[k] = nova[k];
+            sincronizar();
+        },
+    };
+    injetar();
+}
 /** Roda na página. Põe um cartão "Neutron Nova" ao lado dos temas do Trivo (Configurações > Tema).
  *  Acha o cartão "Brasa" pelo TEXTO (as classes do app mudam), clona e troca título, descrição e miniatura.
  *  Avisa o processo principal escrevendo "__NEUTRON__:ligar" / "__NEUTRON__:desligar" no console. */
@@ -153,10 +576,72 @@ function neutronPagina(ativoInicial) {
         for (var i = 0; i < 3; i++) d.appendChild(document.createElement("i"));
         return d;
     }
+    // ---- destaque do tema nativo: enquanto o nosso está ligado, o cartão antigo não pode parecer selecionado ----
+    // O app não sabe do nosso tema e continua marcando o anterior. Descobrimos qual cartão está marcado (por aria-*
+    // ou por ser o único de aparência diferente) e copiamos, só visualmente, o estilo de um cartão não marcado.
+    var PROPS = ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "box-shadow",
+        "background-color", "background-image", "outline-style", "outline-color", "outline-width"];
+    var apagados = [];
+    function elementos(raiz) {
+        return [raiz].concat(Array.prototype.slice.call(raiz.querySelectorAll("*"), 0, 30));
+    }
+    function assinatura(el) {
+        return elementos(el).map(function (e) {
+            var cs = getComputedStyle(e);
+            return PROPS.map(function (p) { return cs.getPropertyValue(p); }).join("|");
+        }).join("#");
+    }
+    function marcadoPorAria(el) {
+        return elementos(el).some(function (e) {
+            return e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-pressed") === "true" ||
+                e.getAttribute("aria-selected") === "true" || e.hasAttribute("aria-current") ||
+                /^(checked|on|active|selected)$/.test(e.getAttribute("data-state") || "");
+        });
+    }
+    function cartoesNativos() {
+        var nosso = document.querySelector("[data-neutron-cartao]");
+        if (!nosso || !nosso.parentElement) return [];
+        return Array.prototype.filter.call(nosso.parentElement.children, function (c) { return c !== nosso; });
+    }
+    function achaMarcado(nativos) {
+        var porAria = nativos.filter(marcadoPorAria);
+        if (porAria.length === 1) return porAria[0];
+        if (nativos.length < 3) return null;
+        var sig = nativos.map(assinatura), cont = {};
+        sig.forEach(function (x) { cont[x] = (cont[x] || 0) + 1; });
+        var unicos = nativos.filter(function (c, i) { return cont[sig[i]] === 1; });
+        return unicos.length === 1 && Object.keys(cont).length === 2 ? unicos[0] : null;
+    }
+    function desfazerApagado() {
+        apagados.forEach(function (par) { par[0].style.removeProperty(par[1]); });
+        apagados = [];
+    }
+    function apagarMarcado() {
+        desfazerApagado();
+        if (!estado.ativo) return;
+        var nativos = cartoesNativos();
+        var marcado = achaMarcado(nativos);
+        if (!marcado) return;
+        var modelo = nativos.filter(function (c) { return c !== marcado && !marcadoPorAria(c); })[0];
+        if (!modelo) return;
+        var a = elementos(marcado), b = elementos(modelo);
+        if (a.length !== b.length) return;
+        for (var i = 0; i < a.length; i++) {
+            var ca = getComputedStyle(a[i]), cb = getComputedStyle(b[i]);
+            for (var k = 0; k < PROPS.length; k++) {
+                var v = cb.getPropertyValue(PROPS[k]);
+                if (ca.getPropertyValue(PROPS[k]) !== v) {
+                    a[i].style.setProperty(PROPS[k], v, "important");
+                    apagados.push([a[i], PROPS[k]]);
+                }
+            }
+        }
+    }
     function definir(v) {
         estado.ativo = !!v;
         var n = document.querySelectorAll("[data-neutron-cartao]");
         for (var i = 0; i < n.length; i++) n[i].setAttribute("data-ativo", estado.ativo ? "1" : "0");
+        apagarMarcado();
     }
     function injetar() {
         if (document.querySelector("[data-neutron-cartao]")) return;
@@ -185,6 +670,7 @@ function neutronPagina(ativoInicial) {
         copia.setAttribute("data-neutron-cartao", "1");
         copia.setAttribute("data-ativo", estado.ativo ? "1" : "0");
         achado.grade.appendChild(copia);
+        if (estado.ativo) apagarMarcado();
     }
     // um clique no nosso cartão liga o tema; um clique em qualquer outro tema desliga
     document.addEventListener("click", function (e) {

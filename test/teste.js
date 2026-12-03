@@ -9,7 +9,7 @@ const crypto = require("node:crypto");
 const asar = require("../src/asar");
 const fuses = require("../src/fuses");
 const patch = require("../src/patch");
-const { instalar, voltar, abrir } = require("../src/instalar");
+const { instalar, voltar, abrir, animacoesLigarDesligar } = require("../src/instalar");
 
 const JANELA_FALSA = `"use strict";
 const electron_1 = require("electron");
@@ -41,7 +41,8 @@ function wc(url) {
     isDestroyed: () => false,
     insertCSS: async (css) => { c.insertCSS.push(css); return "k" + c.insertCSS.length; },
     removeInsertedCSS: async (k) => { c.remove.push(k); },
-    executeJavaScript: async (js) => { c.js.push(js); return ""; },
+    reload: () => { c.reload = (c.reload || 0) + 1; },
+    executeJavaScript: async (js) => { c.js.push(js); return js.includes("function neutronEsqueleto") ? "<html>ESQUELETO" : ""; },
     c,
   };
 }
@@ -119,8 +120,10 @@ const compila = (src) => new vm.Script(src);
     fs.writeFileSync(path.join(p, "temas", "neutron-nova.json"), JSON.stringify(cfg));
     fs.writeFileSync(path.join(p, "temas", "neutron-nova.css"), ":root{--blue:red}{{FUNDO_IMAGEM}}");
     fs.writeFileSync(path.join(p, "temas", "neutron-nova-barra.css"), ":root{--fundo:#140d28}");
+    fs.writeFileSync(path.join(p, "temas", "neutron-nova-animacoes.css"), "/*ANIM*/");
     return p;
   };
+  const jsonGravado = (p) => JSON.parse(fs.readFileSync(path.join(p, "temas", "neutron-nova.json"), "utf8"));
   const ativoGravado = (p) => JSON.parse(fs.readFileSync(path.join(p, "temas", "neutron-nova.json"), "utf8")).ativo;
   const teclaN = { type: "keyDown", key: "N", control: true, shift: true, alt: false };
   const semPadrao = { preventDefault() {} };
@@ -176,7 +179,7 @@ const compila = (src) => new vm.Script(src);
 
     janela.webContents.emitir("before-input-event", semPadrao, teclaN); await tick();
     assert.equal(ativoGravado(perfil), false);
-    assert.equal(j.remove.length, 1);
+    assert.equal(j.remove.length, 2, "tema + animações");
     janela.webContents.emitir("before-input-event", semPadrao, teclaN); await tick(); await tick();
     assert.equal(ativoGravado(perfil), true);
     assert.equal(j.insertCSS.filter((c) => c.includes("--blue:red")).length, 2, "reinseriu o css");
@@ -191,6 +194,112 @@ const compila = (src) => new vm.Script(src);
     janela.webContents.emitir("before-input-event", semPadrao, { type: "keyDown", key: "F8", control: false, shift: false, alt: false });
     await tick(); await tick();
     assert.ok(fs.existsSync(path.join(perfil, "diagnostico-tema.html")));
+  });
+
+  const abrirJanela = (nome, cfg) => {
+    const perfil = perfilTema(nome, cfg);
+    const { api } = executar(patch.aplicar(JANELA_FALSA), perfil);
+    const janela = { webContents: wc("https://trivo.app.br/app"), isDestroyed: () => false };
+    const barra = { webContents: wc("file:///barra.html"), isDestroyed: () => false };
+    api.criarJanela({ criar: () => janela, criarBarra: () => barra, origem: "https://trivo.app.br" });
+    return { perfil, janela, barra, j: janela.webContents.c };
+  };
+  await t("animações: sem o campo na configuração valem ligadas (quem atualiza ganha as animações)", async () => {
+    const { janela, j } = abrirJanela("anim1", { ativo: true, fundo: "" });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    assert.ok(j.insertCSS.some((c) => c === "/*ANIM*/"), "css das animações");
+    assert.ok(j.js.some((c) => c.includes("__neutronAnim") && c.trim().endsWith("(true);")), "script do painel do usuário");
+  });
+  await t("animações: desligadas não injetam css nem script", async () => {
+    const { janela, j } = abrirJanela("anim2", { ativo: true, fundo: "", animacoes: false });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    assert.ok(!j.insertCSS.some((c) => c === "/*ANIM*/"));
+    assert.ok(!j.js.some((c) => c.includes("__neutronAnim")));
+    assert.ok(j.insertCSS.some((c) => c.includes("--blue:red")), "o tema em si continua");
+  });
+  await t("animações: desligar o tema tira o css e o script; a escolha de animações é preservada", async () => {
+    const { perfil, janela, j } = abrirJanela("anim3", { ativo: true, fundo: "", animacoes: false });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick();
+    janela.webContents.emitir("before-input-event", semPadrao, teclaN); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).ativo, false);
+    assert.equal(jsonGravado(perfil).animacoes, false, "não perdeu animacoes ao regravar");
+    const a = abrirJanela("anim4", { ativo: true, fundo: "", animacoes: true });
+    a.janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    a.janela.webContents.emitir("before-input-event", semPadrao, teclaN); await tick(); await tick(); await tick();
+    assert.equal(a.j.remove.length, 2, "removeu tema e animações");
+    assert.ok(a.j.js.some((c) => c.includes("__neutronAnim.ligar(false)")));
+    assert.equal(jsonGravado(a.perfil).animacoes, true);
+    a.janela.webContents.emitir("before-input-event", semPadrao, teclaN); await tick(); await tick(); await tick();
+    assert.equal(a.j.insertCSS.filter((c) => c === "/*ANIM*/").length, 2, "voltou a injetar as animações");
+  });
+
+  const msgCfg = (janela, obj) => janela.webContents.emitir("console-message", { message: "__NEUTRON__:cfg:" + (typeof obj === "string" ? obj : JSON.stringify(obj)) });
+  await t("menu: a página recebe o script do menu com a configuração atual", async () => {
+    const { janela, j } = abrirJanela("menu1", { ativo: true, fundo: "https://i.exemplo.test/a.jpg", animacoes: false, escurecer: 0.55, cor: "#112233" });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    const sc = j.js.find((c) => c.includes("function neutronMenu"));
+    assert.ok(sc, "script do menu enviado");
+    assert.ok(sc.includes('"escurecer":0.55') && sc.includes('"cor":"#112233"') && sc.includes('"animacoes":false'));
+    assert.ok(j.insertCSS.some((c) => c.includes(".nn-menu-linha")), "css do menu");
+  });
+  await t("menu: mudanças são filtradas, gravadas e reaplicadas (css novo entra, antigo sai)", async () => {
+    const { perfil, janela, j } = abrirJanela("menu2", { ativo: true, fundo: "", animacoes: true });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    const antes = j.remove.length;
+    msgCfg(janela, { escurecer: 0.6 }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).escurecer, 0.6);
+    assert.ok(j.remove.length > antes, "tirou o css anterior");
+    assert.ok(j.insertCSS.some((c) => c.includes("--nn-escurecer:0.6")), "css com o escurecimento novo");
+    msgCfg(janela, { cor: "#112233" }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).cor, "#112233");
+    assert.ok(j.insertCSS.some((c) => c.includes("--blue: rgb(17, 34, 51) !important")), "css com a cor");
+    assert.ok(j.insertCSS.some((c) => c.includes("--blue-light: rgb(136, 145, 153) !important")), "tom claro calculado");
+    msgCfg(janela, { cor: "" }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).cor, "");
+    msgCfg(janela, { animacoes: false }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).animacoes, false);
+    assert.equal(jsonGravado(perfil).escurecer, 0.6, "uma mudança não apaga as outras");
+    assert.ok(j.js.some((c) => c.includes("__neutronMenu.atualizar")), "avisa a página para atualizar o menu");
+  });
+  await t("menu: valores inválidos ou desconhecidos são ignorados", async () => {
+    const { perfil, janela } = abrirJanela("menu3", { ativo: true, fundo: "", animacoes: true });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick();
+    const antes = fs.readFileSync(path.join(perfil, "temas", "neutron-nova.json"), "utf8");
+    for (const ruim of [
+      { fundo: "http://inseguro.test/a.png" }, { fundo: "javascript:alert(1)" }, { fundo: "isso nao e link" }, { fundo: 42 },
+      { escurecer: 2 }, { escurecer: -1 }, { escurecer: "0.5" }, { cor: "red" }, { cor: "#12345" }, { cor: "url(x)" },
+      { ativo: "sim" }, { animacoes: 1 }, { foo: "bar", __proto__: { ativo: false } }, "{quebrado", "null", "123", "[]",
+    ]) { msgCfg(janela, ruim); await tick(); await tick(); }
+    assert.equal(fs.readFileSync(path.join(perfil, "temas", "neutron-nova.json"), "utf8"), antes, "nada mudou no arquivo");
+  });
+  await t("menu: só recarrega a página quando a imagem vem de um domínio novo (a CSP muda no carregamento)", async () => {
+    const { janela, j } = abrirJanela("menu4", { ativo: true, fundo: "", animacoes: true });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick();
+    msgCfg(janela, { fundo: "https://novo.test/a.png" }); await tick(); await tick(); await tick();
+    assert.equal(j.reload, 1, "domínio novo: recarrega");
+    msgCfg(janela, { fundo: "https://novo.test/b.png" }); await tick(); await tick(); await tick();
+    assert.equal(j.reload, 1, "mesmo domínio: não recarrega");
+    msgCfg(janela, { fundo: "https://outro.test/c.png" }); await tick(); await tick(); await tick();
+    assert.equal(j.reload, 2);
+    msgCfg(janela, { fundo: "" }); await tick(); await tick(); await tick();
+    assert.equal(j.reload, 2, "remover a imagem não recarrega");
+  });
+  await t("menu: com o tema desligado, mudar opções não injeta o CSS do tema", async () => {
+    const { perfil, janela, j } = abrirJanela("menu5", { ativo: false, fundo: "", animacoes: true });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    msgCfg(janela, { escurecer: 0.7 }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).escurecer, 0.7);
+    assert.ok(!j.insertCSS.some((c) => c.includes("--blue:red")), "tema continua desligado");
+    msgCfg(janela, { ativo: true }); await tick(); await tick(); await tick();
+    assert.ok(j.insertCSS.some((c) => c.includes("--blue:red") && c.includes("--nn-escurecer:0.7")), "ligar pelo menu aplica já com o escurecimento escolhido");
+  });
+  await t("F7: grava o esqueleto do layout (até 5 arquivos por sessão)", async () => {
+    const { perfil, janela } = abrirJanela("f7", { ativo: false, fundo: "" });
+    const f7 = { type: "keyDown", key: "F7", control: false, shift: false, alt: false };
+    janela.webContents.emitir("before-input-event", semPadrao, f7); await tick(); await tick();
+    janela.webContents.emitir("before-input-event", semPadrao, f7); await tick(); await tick();
+    assert.equal(fs.readFileSync(path.join(perfil, "diagnostico-layout-1.txt"), "utf8"), "<html>ESQUELETO");
+    assert.ok(fs.existsSync(path.join(perfil, "diagnostico-layout-2.txt")));
   });
   await t("janela executa: fora do domínio do Trivo não injeta nada", async () => {
     const perfil = perfilTema("jan2");
@@ -321,5 +430,168 @@ const compila = (src) => new vm.Script(src);
     await abrir(v.args);
     assert.ok(asarAntes.equals(fs.readFileSync(v.asarPath)));
   });
+
+  // ---- assistente: roda o programa de verdade (processo separado) com respostas digitadas
+  const cp = require("node:child_process");
+  const rodar = (v, argv, entrada) => {
+    const r = cp.spawnSync(process.execPath, [path.join(__dirname, "..", "src", "instalar.js"), ...argv, "--pasta", v.pasta, "--perfil", v.perfil, "--nao-abrir"], { input: entrada, encoding: "utf8" });
+    return { codigo: r.status, saida: (r.stdout || "") + (r.stderr || "") };
+  };
+  const semFlags = { pasta: undefined };
+
+  await t("assistente: primeira vez pergunta, instala com a imagem e oferece abrir", async () => {
+    const v = await novoTrivo("ass1");
+    const r = rodar(v, [], "s\nhttps://i.exemplo.test/a.jpg\nn\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.match(r.saida, /Instalar o tema agora\? \[S\/n\]/);
+    assert.match(r.saida, /Tema instalado\./);
+    assert.ok(patch.temMarca(janelaDe(v.asarPath)));
+    assert.equal(cfgDe(v.perfil).fundo, "https://i.exemplo.test/a.jpg");
+    assert.equal(cfgDe(v.perfil).ativo, true);
+  });
+  await t("assistente: responder 'n' na primeira vez não altera nada", async () => {
+    const v = await novoTrivo("ass2");
+    const asarAntes = fs.readFileSync(v.asarPath), exeAntes = fs.readFileSync(v.exe);
+    const r = rodar(v, [], "n\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.ok(asarAntes.equals(fs.readFileSync(v.asarPath)) && exeAntes.equals(fs.readFileSync(v.exe)));
+    assert.ok(!fs.existsSync(path.join(v.perfil, "temas")));
+  });
+  await t("assistente: painel liga/desliga, troca a imagem e Enter abre o Trivo", async () => {
+    const v = await novoTrivo("ass3");
+    await instalar({ ...v.args, silencioso: true });
+    let r = rodar(v, [], "2\n4\nhttps://i.exemplo.test/b.png\n0\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.equal(cfgDe(v.perfil).ativo, false);
+    assert.equal(cfgDe(v.perfil).fundo, "https://i.exemplo.test/b.png");
+    r = rodar(v, [], "2\n4\nnenhuma\n\n"); // liga, tira a imagem, Enter = abrir
+    assert.equal(cfgDe(v.perfil).ativo, true);
+    assert.equal(cfgDe(v.perfil).fundo, "");
+    assert.match(r.saida, /Escolha \[1\]/);
+    r = rodar(v, [], "4\nnao-e-link\n0\n"); // link inválido não é aceito
+    assert.match(r.saida, /não é um https/);
+    assert.equal(cfgDe(v.perfil).fundo, "");
+  });
+  await t("assistente: Trivo atualizado -> oferece reaplicar", async () => {
+    const v = await novoTrivo("ass4");
+    await instalar({ ...v.args, silencioso: true });
+    montarAsar(v.asarPath, { "dist/main/janela.js": JANELA_FALSA + "// v2\n", "package.json": "{}" });
+    exeFalso(v.exe, 0x31);
+    const r = rodar(v, [], "s\nn\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.match(r.saida, /parece ter se atualizado/);
+    assert.ok(patch.temMarca(janelaDe(v.asarPath)));
+    assert.equal(fuses.estado(v.exe).valor, "desligado");
+  });
+  await t("assistente: Trivo atualizado e versão desconhecida -> avisa, não quebra", async () => {
+    const v = await novoTrivo("ass5");
+    await instalar({ ...v.args, silencioso: true });
+    montarAsar(v.asarPath, { "dist/main/janela.js": "function outra() {}\n", "package.json": "{}" });
+    exeFalso(v.exe, 0x31);
+    const asarAntes = fs.readFileSync(v.asarPath);
+    const r = rodar(v, [], "s\nn\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.match(r.saida, /Não deu para reaplicar/);
+    assert.ok(asarAntes.equals(fs.readFileSync(v.asarPath)));
+  });
+  await t("assistente: desinstalar pede confirmação (Enter = não) e restaura tudo", async () => {
+    const v = await novoTrivo("ass6");
+    const asarOriginal = fs.readFileSync(v.asarPath), exeOriginal = fs.readFileSync(v.exe);
+    await instalar({ ...v.args, silencioso: true });
+    rodar(v, [], "5\n\n0\n"); // Enter na confirmação = não
+    assert.ok(patch.temMarca(janelaDe(v.asarPath)), "ainda instalado");
+    const r = rodar(v, [], "5\ns\nn\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.ok(asarOriginal.equals(fs.readFileSync(v.asarPath)), "asar idêntico ao original");
+    assert.ok(exeOriginal.equals(fs.readFileSync(v.exe)), "exe idêntico ao original");
+    assert.ok(fs.existsSync(path.join(v.perfil, "temas")), "arquivos do tema ficaram (não pediu para apagar)");
+  });
+
+  await t("instalar: configuração ganha animacoes=true e o css de animações é copiado", async () => {
+    const v = await novoTrivo("an1");
+    await instalar({ ...v.args, silencioso: true });
+    assert.equal(cfgDe(v.perfil).animacoes, true);
+    assert.ok(fs.existsSync(path.join(v.perfil, "temas", "neutron-nova-animacoes.css")));
+  });
+  await t("painel: animações e tema são independentes e nenhum apaga a escolha do outro", async () => {
+    const v = await novoTrivo("an2");
+    await instalar({ ...v.args, silencioso: true });
+    rodar(v, [], "3\n0\n");
+    assert.equal(cfgDe(v.perfil).animacoes, false);
+    rodar(v, [], "2\n0\n");
+    assert.equal(cfgDe(v.perfil).ativo, false);
+    assert.equal(cfgDe(v.perfil).animacoes, false);
+    rodar(v, [], "4\nhttps://i.exemplo.test/c.png\n0\n");
+    assert.equal(cfgDe(v.perfil).animacoes, false);
+    assert.equal(cfgDe(v.perfil).ativo, false);
+    assert.equal(rodar(v, ["animacoes", "ligar"], "").codigo, 0);
+    assert.equal(cfgDe(v.perfil).animacoes, true);
+    assert.equal(rodar(v, ["animacoes", "xyz"], "").codigo, 1);
+  });
+  await t("css do tema: reaplicação automática respeita as suas edições; Instalar troca e guarda .bak", async () => {
+    const v = await novoTrivo("an3");
+    await instalar({ ...v.args, silencioso: true });
+    const css = path.join(v.perfil, "temas", "neutron-nova.css");
+    fs.writeFileSync(css, "/* minha edição */");
+    montarAsar(v.asarPath, { "dist/main/janela.js": JANELA_FALSA, "package.json": "{}" }); exeFalso(v.exe, 0x31);
+    await abrir(v.args); // reaplica sozinho
+    assert.ok(patch.temMarca(janelaDe(v.asarPath)));
+    assert.equal(fs.readFileSync(css, "utf8"), "/* minha edição */", "edição preservada");
+    await instalar(v.args); // Instalar de propósito: atualiza e guarda backup
+    assert.notEqual(fs.readFileSync(css, "utf8"), "/* minha edição */");
+    assert.equal(fs.readFileSync(css + ".bak", "utf8"), "/* minha edição */");
+  });
+
+  await t("reinstalar/atualizar preserva escurecimento e cor escolhidos no menu", async () => {
+    const v = await novoTrivo("pres1");
+    await instalar({ ...v.args, silencioso: true });
+    const f = path.join(v.perfil, "temas", "neutron-nova.json");
+    fs.writeFileSync(f, JSON.stringify({ ativo: true, fundo: "", animacoes: true, escurecer: 0.7, cor: "#aabbcc" }));
+    await instalar({ ...v.args, silencioso: true });
+    await animacoesLigarDesligar(v.args, false);
+    const c = cfgDe(v.perfil);
+    assert.equal(c.escurecer, 0.7); assert.equal(c.cor, "#aabbcc"); assert.equal(c.animacoes, false);
+  });
+  await t("CSS antigo sem edições é atualizado em silêncio; CSS editado é respeitado", async () => {
+    const v = await novoTrivo("css1");
+    await instalar({ ...v.args, silencioso: true });
+    const css = path.join(v.perfil, "temas", "neutron-nova.css");
+    const novo = fs.readFileSync(css, "utf8");
+    assert.ok(novo.includes("var(--nn-escurecer, 0.4)"), "CSS novo usa a variável");
+    // o CSS da versão anterior era este mesmo, com 0.40 fixo
+    const antigo = novo.split("var(--nn-escurecer, 0.4)").join("0.40").replace("/* escurecimento da imagem: ajuste no menu Neutron Nova (Configurações) ou troque o 0.4 aqui */", "/* escurecimento da imagem: mexa no 0.40 */");
+    fs.writeFileSync(css, antigo);
+    await instalar({ ...v.args, silencioso: true });
+    assert.equal(fs.readFileSync(css, "utf8"), novo, "versão antiga intacta foi atualizada");
+    assert.ok(!fs.existsSync(css + ".bak"), "sem .bak: não havia edição a guardar");
+    fs.writeFileSync(css, antigo + "\n/* meu ajuste */");
+    await instalar({ ...v.args, silencioso: true });
+    assert.ok(fs.readFileSync(css, "utf8").includes("meu ajuste"), "edição do usuário respeitada");
+  });
+  await t("blocos desatualizados: abrir e o assistente detectam e atualizam", async () => {
+    const v = await novoTrivo("an4");
+    await instalar({ ...v.args, silencioso: true });
+    const velho = janelaDe(v.asarPath).replace("// versao=" + patch.versaoAtual(), "// versao=00000000");
+    montarAsar(v.asarPath, { "dist/main/janela.js": velho, "package.json": "{}" });
+    assert.notEqual(patch.versaoInstalada(janelaDe(v.asarPath)), patch.versaoAtual());
+    await abrir(v.args);
+    assert.equal(patch.versaoInstalada(janelaDe(v.asarPath)), patch.versaoAtual(), "abrir atualizou");
+    // pelo assistente (o asar fica com o fusível já desligado; o original guardado continua o mesmo)
+    const velho2 = janelaDe(v.asarPath).replace("// versao=" + patch.versaoAtual(), "// versao=11111111");
+    montarAsar(v.asarPath, { "dist/main/janela.js": velho2, "package.json": "{}" });
+    const r = rodar(v, [], "s\n0\n");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.match(r.saida, /versão nova do tema/);
+    assert.equal(patch.versaoInstalada(janelaDe(v.asarPath)), patch.versaoAtual());
+  });
+  await t("verificar: autoteste dos arquivos embutidos; comando desconhecido sai com erro", async () => {
+    const v = await novoTrivo("ass7");
+    let r = rodar(v, ["verificar"], "");
+    assert.equal(r.codigo, 0, r.saida);
+    assert.match(r.saida, /arquivos embutidos ok/);
+    r = rodar(v, ["xyz"], "");
+    assert.equal(r.codigo, 1);
+  });
+
   console.log(`\n${n} testes passaram.`);
 })().catch((e) => { console.error("FALHOU:", e); process.exit(1); });

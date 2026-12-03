@@ -1,0 +1,107 @@
+/* Neutron Nova - animações.
+   Arquivo editável: %APPDATA%\Trivo\temas\neutron-nova-animacoes.css
+   Liga/desliga no assistente ("Animações"). Para ver a mudança na hora: Ctrl+Shift+N duas vezes.
+
+   Regras do pacote:
+   - só translate / scale / rotate / opacity (baratas para a placa de vídeo);
+   - usa as propriedades individuais translate/scale/rotate, que NÃO brigam com os `transform` do app;
+   - nada roda em loop;
+   - tudo fica dentro de "prefers-reduced-motion": quem desliga as animações no Windows não vê nenhuma. */
+@media (prefers-reduced-motion: no-preference) {
+    :root {
+        --nn-rapido: 0.15s;
+        --nn-medio: 0.22s;
+        --nn-suave: cubic-bezier(0.2, 0.8, 0.2, 1);
+        --nn-mola: cubic-bezier(0.2, 0.6, 0.5, 1.1);
+    }
+
+    /* ---------- entradas: menus, selects, popovers e tooltips (poppers do Radix) ---------- */
+    @keyframes nn-vem-de-cima { from { opacity: 0; translate: 0 -8px; } }
+    @keyframes nn-vem-de-baixo { from { opacity: 0; translate: 0 8px; } }
+    @keyframes nn-vem-da-esquerda { from { opacity: 0; translate: -8px 0; } }
+    @keyframes nn-vem-da-direita { from { opacity: 0; translate: 8px 0; } }
+    @keyframes nn-tooltip { from { opacity: 0; scale: 0.9; } }
+    /* modal: só fade + subida. SEM scale: o scale é aplicado antes do transform:translate(-50%,-50%) que centraliza
+       o modal e o deslocaria para o lado durante a animação. */
+    @keyframes nn-modal { from { opacity: 0; translate: 0 12px; } }
+
+    [data-radix-popper-content-wrapper] > * { animation: nn-vem-de-cima var(--nn-medio) var(--nn-suave) backwards; }
+    [data-radix-popper-content-wrapper] > [data-side="top"] { animation-name: nn-vem-de-baixo; }
+    [data-radix-popper-content-wrapper] > [data-side="left"] { animation-name: nn-vem-da-direita; }
+    [data-radix-popper-content-wrapper] > [data-side="right"] { animation-name: nn-vem-da-esquerda; }
+    /* tooltip: cresce a partir do ponto onde está ancorado, com um leve efeito de mola */
+    [data-radix-popper-content-wrapper] > [data-state="delayed-open"],
+    [data-radix-popper-content-wrapper] > [data-state="instant-open"] {
+        animation: nn-tooltip 0.18s var(--nn-mola) backwards;
+        transform-origin: var(--radix-popper-transform-origin, 50% 50%);
+    }
+
+    /* ---------- modais (os popovers que também têm role=dialog ficam de fora) ---------- */
+    [role="dialog"]:not([data-radix-popper-content-wrapper] *),
+    [role="alertdialog"] {
+        animation: nn-modal 0.24s var(--nn-suave) backwards;
+    }
+
+    /* ---------- itens de menu e de lista: deslizam um pouco para a direita ---------- */
+    :where([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
+        transition: background-color var(--nn-rapido) ease, color var(--nn-rapido) ease, translate var(--nn-medio) var(--nn-suave);
+    }
+    [role="menuitem"]:is(:hover, [data-highlighted]),
+    [role="menuitemcheckbox"]:is(:hover, [data-highlighted]),
+    [role="menuitemradio"]:is(:hover, [data-highlighted]),
+    [role="option"]:is(:hover, [data-highlighted]) {
+        translate: 2px 0;
+    }
+
+    /* ---------- transições suaves de cor em botões, links e campos ----------
+       :where() = peso zero: se o app já define a própria transição, a dele vence. */
+    :where(button, [role="button"], a, input, textarea, select) {
+        transition: background-color var(--nn-rapido) ease, border-color var(--nn-rapido) ease,
+            color var(--nn-rapido) ease, box-shadow var(--nn-rapido) ease, opacity var(--nn-rapido) ease;
+    }
+
+    /* ---------- ícones dos botões: "pulinho" no hover ---------- */
+    :where(button, [role="button"], a) svg {
+        transition: scale var(--nn-medio) var(--nn-mola), rotate 0.45s var(--nn-mola);
+    }
+    :where(button, [role="button"], a):not(:disabled):has(> svg:only-child):hover > svg {
+        scale: 1.12;
+    }
+
+    /* ---------- engrenagem de configurações gira no hover ----------
+       Achada pelo nome acessível do botão (aria-label/title): "Configurações", "Settings", "Ajustes". */
+    :is(button, [role="button"], a):is(
+        [aria-label*="onfigura" i], [title*="onfigura" i],
+        [aria-label*="etting" i], [title*="etting" i],
+        [aria-label*="juste" i], [title*="juste" i]
+    ) svg {
+        transition: rotate 0.5s var(--nn-mola), scale var(--nn-medio) var(--nn-mola);
+    }
+    :is(button, [role="button"], a):is(
+        [aria-label*="onfigura" i], [title*="onfigura" i],
+        [aria-label*="etting" i], [title*="etting" i],
+        [aria-label*="juste" i], [title*="juste" i]
+    ):hover svg {
+        rotate: 90deg;
+    }
+
+    /* ---------- painel do usuário: os botões de áudio/volume aparecem ao passar o mouse ----------
+       O Trivo Neutron Nova marca o painel (data-nn-painel-usuario) e os botões de áudio (data-nn-audio)
+       sozinho, pelo nome acessível dos botões. Botões "ativos" (ex.: microfone mutado) continuam à vista. */
+    [data-nn-painel-usuario] [data-nn-audio]:not([aria-pressed="true"], [aria-checked="true"], [data-state="on"]) {
+        opacity: 0;
+        translate: 12px 0;
+        scale: 0.85;
+        pointer-events: none;
+        transition: opacity var(--nn-medio) ease, translate var(--nn-medio) var(--nn-suave), scale var(--nn-medio) var(--nn-suave);
+    }
+    [data-nn-painel-usuario]:is(:hover, :focus-within) [data-nn-audio] {
+        opacity: 1;
+        translate: 0 0;
+        scale: 1;
+        pointer-events: auto;
+    }
+
+    /* Hover de canais, lista de membros e nome nas mensagens: dependem do HTML do Trivo.
+       Aperte F7 com o app aberto e me mande o arquivo diagnostico-layout-N.txt para fazermos essas. */
+}

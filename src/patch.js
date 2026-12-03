@@ -3,8 +3,20 @@
 // é distribuído aqui: só se inserem blocos marcados na cópia que já está no computador.
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 const lerInserto = (nome) => fs.readFileSync(path.join(__dirname, "inserir", nome), "utf8").replace(/\r\n/g, "\n").replace(/\n$/, "");
+
+/** Identifica a versão dos blocos que este programa insere (hash do conteúdo). Fica gravada no janela.js. */
+function versaoAtual() {
+  const tudo = ["modulo.txt", "csp.txt", "janela.txt"].map(lerInserto).join("\n");
+  return crypto.createHash("sha1").update(tudo).digest("hex").slice(0, 8);
+}
+/** Versão dos blocos que já estão num janela.js ("" se não houver). */
+function versaoInstalada(src) {
+  const m = /NEUTRON-NOVA:modulo >>>\r?\n\/\/ versao=([0-9a-f]+)/.exec(src);
+  return m ? m[1] : "";
+}
 
 const ANCORAS = {
   modulo: "function sessaoDoTrivo(",
@@ -57,10 +69,11 @@ function aplicar(origem) {
     throw new Error("a ordem das funções no janela.js mudou; o instalador não sabe editar esta versão");
   }
   conferirNomes(src);
-  src = src.replace(ANCORAS.modulo, () => lerInserto("modulo.txt") + "\n" + ANCORAS.modulo);
+  const modulo = lerInserto("modulo.txt").replace("// >>> NEUTRON-NOVA:modulo >>>", () => "// >>> NEUTRON-NOVA:modulo >>>\n// versao=" + versaoAtual());
+  src = src.replace(ANCORAS.modulo, () => modulo + "\n" + ANCORAS.modulo);
   src = src.replace(ANCORAS.csp, () => lerInserto("csp.txt") + "\n" + ANCORAS.csp);
   src = src.replace(ANCORAS.janela, () => ANCORAS.janela + lerInserto("janela.txt") + "\n");
   return crlf ? src.replace(/\n/g, "\r\n") : src;
 }
 
-module.exports = { aplicar, limpar, temMarca };
+module.exports = { aplicar, limpar, temMarca, versaoAtual, versaoInstalada };

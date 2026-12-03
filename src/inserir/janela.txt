@@ -2,6 +2,8 @@
     {
         let chavePagina = null;
         let chaveBarra = null;
+        let chaveAnim = null;
+        let contadorEsqueleto = 0;
         // Só mexe na página do Trivo. Usa a checagem do próprio app quando existe; se não, cai no domínio.
         const naOrigem = () => {
             if (janela.isDestroyed())
@@ -20,6 +22,12 @@
             const css = NEUTRON.css();
             if (css)
                 chavePagina = await janela.webContents.insertCSS(css).catch(() => null);
+            if (NEUTRON.config().animacoes) {
+                const anim = NEUTRON.cssAnimacoes();
+                if (anim)
+                    chaveAnim = await janela.webContents.insertCSS(anim).catch(() => null);
+                void janela.webContents.executeJavaScript(NEUTRON.scriptAnimacoes(true)).catch(() => null);
+            }
         };
         const colocarNaBarra = async () => {
             if (chaveBarra || !NEUTRON.config().ativo || barra.webContents.isDestroyed())
@@ -33,8 +41,13 @@
                 await janela.webContents.removeInsertedCSS(chavePagina).catch(() => { });
             if (chaveBarra && !barra.webContents.isDestroyed())
                 await barra.webContents.removeInsertedCSS(chaveBarra).catch(() => { });
+            if (chaveAnim && !janela.isDestroyed())
+                await janela.webContents.removeInsertedCSS(chaveAnim).catch(() => { });
+            if (!janela.isDestroyed())
+                void janela.webContents.executeJavaScript("window.__neutronAnim && window.__neutronAnim.ligar(false)").catch(() => null);
             chavePagina = null;
             chaveBarra = null;
+            chaveAnim = null;
         };
         // cartão "Neutron Nova" em Configurações > Tema (vale com o tema ligado ou desligado)
         const colocarCartao = async () => {
@@ -42,13 +55,42 @@
                 return;
             await janela.webContents.insertCSS(NEUTRON.cssCartao()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptCartao(NEUTRON.config().ativo)).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptMenu()).catch(() => null);
         };
         const avisarPagina = () => {
             if (janela.isDestroyed())
                 return;
             void janela.webContents
-                .executeJavaScript("window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ")")
+                .executeJavaScript("window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ");" +
+                "window.__neutronMenu && window.__neutronMenu.atualizar(" + JSON.stringify(NEUTRON.cfgPagina()) + ");")
                 .catch(() => null);
+        };
+        const origemDe = (u) => {
+            try {
+                return new URL(u).origin;
+            }
+            catch {
+                return "";
+            }
+        };
+        // mudanças vindas do menu das Configurações: filtra, grava e reaplica o que for preciso
+        const aplicarCfg = async (bruto) => {
+            const parcial = NEUTRON.validar(bruto);
+            if (!Object.keys(parcial).length || !NEUTRON.config().existe)
+                return;
+            const antes = NEUTRON.config();
+            NEUTRON.gravar(parcial);
+            const depois = NEUTRON.config();
+            await tirar();
+            if (depois.ativo)
+                await Promise.all([colocarNaPagina(), colocarNaBarra()]);
+            // a CSP só libera a origem de uma imagem nova quando a página recarrega
+            const recarregar = parcial.fundo !== undefined && depois.fundo && depois.fundo !== antes.fundo &&
+                origemDe(depois.fundo) !== origemDe(antes.fundo);
+            if (recarregar && !janela.isDestroyed())
+                janela.webContents.reload();
+            else
+                avisarPagina();
         };
         const definirAtivo = async (ativo) => {
             const cfg = NEUTRON.config();
@@ -74,8 +116,24 @@
             }
             catch { /* sem permissão */ }
         };
+        // F7 grava o ESQUELETO do layout (sem textos) para mirar as animações nos elementos certos
+        const salvarEsqueleto = async () => {
+            let texto = "";
+            try {
+                texto = await janela.webContents.executeJavaScript(NEUTRON.scriptEsqueleto());
+            }
+            catch { /* sem página */ }
+            if (!texto)
+                return;
+            contadorEsqueleto = (contadorEsqueleto % 5) + 1; // guarda até 5 arquivos por sessão
+            try {
+                nn_fs.writeFileSync(NEUTRON.perfil("diagnostico-layout-" + contadorEsqueleto + ".txt"), texto, "utf8");
+            }
+            catch { /* sem permissão */ }
+        };
         janela.webContents.on("dom-ready", () => {
             chavePagina = null;
+            chaveAnim = null;
             void colocarNaPagina();
             void colocarCartao();
         });
@@ -94,6 +152,14 @@
                 void definirAtivo(true);
             else if (comando === "desligar")
                 void definirAtivo(false);
+            else if (comando.startsWith("cfg:")) {
+                let bruto = null;
+                try {
+                    bruto = JSON.parse(comando.slice(4));
+                }
+                catch { /* mensagem inválida: ignora */ }
+                void aplicarCfg(bruto);
+            }
         });
         janela.webContents.on("before-input-event", (evento, entrada) => {
             if (entrada.type !== "keyDown")
@@ -101,6 +167,11 @@
             if (entrada.key === "F8" && !entrada.control && !entrada.shift && !entrada.alt) {
                 evento.preventDefault();
                 void salvarDiagnosticoTema();
+                return;
+            }
+            if (entrada.key === "F7" && !entrada.control && !entrada.shift && !entrada.alt) {
+                evento.preventDefault();
+                void salvarEsqueleto();
                 return;
             }
             // Ctrl+Shift+N liga e desliga o tema na hora, sem reiniciar. A escolha fica gravada.
