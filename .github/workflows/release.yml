@@ -1,0 +1,49 @@
+name: Gerar executável
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Testes
+        run: node test/teste.js
+
+      - name: Empacotar (pkg, comprimido)
+        run: npx --yes @yao-pkg/pkg . --targets node22-win-x64 --compress GZip --output dist/TrivoNeutronNova.exe
+
+      - name: Autoteste do executável
+        run: ./dist/TrivoNeutronNova.exe verificar
+
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/TrivoNeutronNova.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  TrivoNeutronNova.exe" | Out-File dist/SHA256.txt -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrivoNeutronNova
+          path: |
+            dist/TrivoNeutronNova.exe
+            dist/SHA256.txt
+
+      - name: Publicar na release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/TrivoNeutronNova.exe
+            dist/SHA256.txt
