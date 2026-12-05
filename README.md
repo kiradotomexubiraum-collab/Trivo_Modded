@@ -68,46 +68,46 @@ As pastas ficam versionadas mesmo vazias (cada uma tem um `.gitkeep`). Para pega
    - para imagens e GIFs, escolha **Imagem / GIF**, cole o link e clique em **Aplicar**;
    - para vídeos, escolha **Vídeo em loop**, cole o link `.mp4`/`.webm` e clique em **Aplicar**.
 
-A CSP do mod já libera `https://githubusercontent.com` e `https://raw.githubusercontent.com` para imagens e mídia, então os links crus do GitHub funcionam direto no plano de fundo.
+A CSP do mod já libera `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/` e `https://raw.githubusercontent.com` para imagens e mídia, então os links crus do GitHub funcionam direto no plano de fundo.
 
 ### 🖼️ Imagens Estáticas
 
 | Tema | Prévia | Link direto (`Raw`) |
 | :--- | :---: | :--- |
-| **Lírio Vermelho** | <img src="wallpapers/imagens/lirio-vermelho-branco.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/lirio-vermelho-branco.png` |
-| **Rei na Batalha** | <img src="wallpapers/imagens/rei-coroa-batalha.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/rei-coroa-batalha.png` |
-| **Cavaleiro nas Rosas** | <img src="wallpapers/imagens/cavaleiro-rosas-vermelhas.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/cavaleiro-rosas-vermelhas.png` |
-| **Evangelion Lua Vermelha** | <img src="wallpapers/imagens/evangelion-lua-vermelha.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/evangelion-lua-vermelha.png` |
-| **Eclipse nas Montanhas** | <img src="wallpapers/imagens/eclipse-montanhas-pb.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/eclipse-montanhas-pb.png` |
-| **Mimikyu** | <img src="wallpapers/imagens/mimikyu-pokemon.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/mimikyu-pokemon.png` |
-| **A Criação de Adão (P&B)** | <img src="wallpapers/imagens/criacao-de-adao-pb.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/criacao-de-adao-pb.png` |
-| **Árvore e Lua Cheia** | <img src="wallpapers/imagens/arvore-lua-cheia-vermelha.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/arvore-lua-cheia-vermelha.png` |
-| **Reze (Chainsaw Man)** | <img src="wallpapers/imagens/reze-chainsaw-man.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/reze-chainsaw-man.png` |
-| **Godzilla Neon Roxo** | <img src="wallpapers/imagens/godzilla-neon-roxo.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/godzilla-neon-roxo.png` |
-| **Windows 7 Anime Neko** | <img src="wallpapers/imagens/windows7-anime-neko.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/windows7-anime-neko.png` |
-| **Windows 10 Roxo Gato** | <img src="wallpapers/imagens/windows10-roxo-gato.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/windows10-roxo-gato.png` |
-| **Gengar Neon Roxo** | <img src="wallpapers/imagens/gengar-neon-roxo.png" width="160"/> | `https://githubusercontent.com/wallpapers/imagens/gengar-neon-roxo.png` |
+| **Lírio Vermelho** | <img src="wallpapers/imagens/lirio-vermelho-branco.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/lirio-vermelho-branco.png` |
+| **Rei na Batalha** | <img src="wallpapers/imagens/rei-coroa-batalha.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/rei-coroa-batalha.png` |
+| **Cavaleiro nas Rosas** | <img src="wallpapers/imagens/cavaleiro-rosas-vermelhas.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/cavaleiro-rosas-vermelhas.png` |
+| **Evangelion Lua Vermelha** | <img src="wallpapers/imagens/evangelion-lua-vermelha.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/evangelion-lua-vermelha.png` |
+| **Eclipse nas Montanhas** | <img src="wallpapers/imagens/eclipse-montanhas-pb.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/eclipse-montanhas-pb.png` |
+| **Mimikyu** | <img src="wallpapers/imagens/mimikyu-pokemon.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/mimikyu-pokemon.png` |
+| **A Criação de Adão (P&B)** | <img src="wallpapers/imagens/criacao-de-adao-pb.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/criacao-de-adao-pb.png` |
+| **Árvore e Lua Cheia** | <img src="wallpapers/imagens/arvore-lua-cheia-vermelha.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/arvore-lua-cheia-vermelha.png` |
+| **Reze (Chainsaw Man)** | <img src="wallpapers/imagens/reze-chainsaw-man.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/reze-chainsaw-man.png` |
+| **Godzilla Neon Roxo** | <img src="wallpapers/imagens/godzilla-neon-roxo.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/godzilla-neon-roxo.png` |
+| **Windows 7 Anime Neko** | <img src="wallpapers/imagens/windows7-anime-neko.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/windows7-anime-neko.png` |
+| **Windows 10 Roxo Gato** | <img src="wallpapers/imagens/windows10-roxo-gato.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/windows10-roxo-gato.png` |
+| **Gengar Neon Roxo** | <img src="wallpapers/imagens/gengar-neon-roxo.png" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/imagens/gengar-neon-roxo.png` |
 
 ### 🎞️ GIFs Animados
 
 | Tema | Prévia | Link direto (`Raw`) |
 | :--- | :---: | :--- |
-| **Campo e Borboletas** | <img src="wallpapers/gifs/campo-borboletas-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/campo-borboletas-anime.gif` |
-| **Pôr do Sol Roxo (Anime)** | <img src="wallpapers/gifs/por-do-sol-roxo-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/por-do-sol-roxo-anime.gif` |
-| **Sino de Vento Roxo** | <img src="wallpapers/gifs/sino-de-vento-roxo.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/sino-de-vento-roxo.gif` |
-| **Olhos Laranja e Flores** | <img src="wallpapers/gifs/olhos-laranja-flores.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/olhos-laranja-flores.gif` |
-| **Paisagem Pixel Roxa** | <img src="wallpapers/gifs/paisagem-pixel-roxa.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/paisagem-pixel-roxa.gif` |
-| **Trem e Rua no Japão** | <img src="wallpapers/gifs/trem-rua-japao-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/trem-rua-japao-anime.gif` |
-| **Gatos na Colina (Pixel)** | <img src="wallpapers/gifs/gatos-colina-pixel.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/gatos-colina-pixel.gif` |
-| **Cachoeira na Floresta (Pixel)** | <img src="wallpapers/gifs/cachoeira-floresta-pixel.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/cachoeira-floresta-pixel.gif` |
-| **Janela Céu Roxo Lo-fi** | <img src="wallpapers/gifs/janela-ceu-roxo-lofi.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/janela-ceu-roxo-lofi.gif` |
-| **Campo de Flores (P&B)** | <img src="wallpapers/gifs/campo-flores-pb-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/campo-flores-pb-anime.gif` |
-| **Casa Japonesa na Chuva** | <img src="wallpapers/gifs/casa-japonesa-chuva.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/casa-japonesa-chuva.gif` |
-| **Estação Pixel na Chuva** | <img src="wallpapers/gifs/estacao-pixel-chuva.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/estacao-pixel-chuva.gif` |
-| **Flores Brancas ao Vento** | <img src="wallpapers/gifs/flores-brancas-vento.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/flores-brancas-vento.gif` |
-| **Céu Estrelado e Pinheiros** | <img src="wallpapers/gifs/ceu-estrelado-pinheiros.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/ceu-estrelado-pinheiros.gif` |
-| **Nuvens no Lago (Anime)** | <img src="wallpapers/gifs/nuvens-lago-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/nuvens-lago-anime.gif` |
-| **Cerejeiras Sakura** | <img src="wallpapers/gifs/cerejeiras-sakura-anime.gif" width="160"/> | `https://githubusercontent.com/wallpapers/gifs/cerejeiras-sakura-anime.gif` |
+| **Campo e Borboletas** | <img src="wallpapers/gifs/campo-borboletas-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/campo-borboletas-anime.gif` |
+| **Pôr do Sol Roxo (Anime)** | <img src="wallpapers/gifs/por-do-sol-roxo-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/por-do-sol-roxo-anime.gif` |
+| **Sino de Vento Roxo** | <img src="wallpapers/gifs/sino-de-vento-roxo.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/sino-de-vento-roxo.gif` |
+| **Olhos Laranja e Flores** | <img src="wallpapers/gifs/olhos-laranja-flores.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/olhos-laranja-flores.gif` |
+| **Paisagem Pixel Roxa** | <img src="wallpapers/gifs/paisagem-pixel-roxa.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/paisagem-pixel-roxa.gif` |
+| **Trem e Rua no Japão** | <img src="wallpapers/gifs/trem-rua-japao-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/trem-rua-japao-anime.gif` |
+| **Gatos na Colina (Pixel)** | <img src="wallpapers/gifs/gatos-colina-pixel.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/gatos-colina-pixel.gif` |
+| **Cachoeira na Floresta (Pixel)** | <img src="wallpapers/gifs/cachoeira-floresta-pixel.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/cachoeira-floresta-pixel.gif` |
+| **Janela Céu Roxo Lo-fi** | <img src="wallpapers/gifs/janela-ceu-roxo-lofi.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/janela-ceu-roxo-lofi.gif` |
+| **Campo de Flores (P&B)** | <img src="wallpapers/gifs/campo-flores-pb-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/campo-flores-pb-anime.gif` |
+| **Casa Japonesa na Chuva** | <img src="wallpapers/gifs/casa-japonesa-chuva.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/casa-japonesa-chuva.gif` |
+| **Estação Pixel na Chuva** | <img src="wallpapers/gifs/estacao-pixel-chuva.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/estacao-pixel-chuva.gif` |
+| **Flores Brancas ao Vento** | <img src="wallpapers/gifs/flores-brancas-vento.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/flores-brancas-vento.gif` |
+| **Céu Estrelado e Pinheiros** | <img src="wallpapers/gifs/ceu-estrelado-pinheiros.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/ceu-estrelado-pinheiros.gif` |
+| **Nuvens no Lago (Anime)** | <img src="wallpapers/gifs/nuvens-lago-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/nuvens-lago-anime.gif` |
+| **Cerejeiras Sakura** | <img src="wallpapers/gifs/cerejeiras-sakura-anime.gif" width="160"/> | `https://raw.githubusercontent.com/kiradotomexubiraum-collab/Trivo_Modded/main/wallpapers/gifs/cerejeiras-sakura-anime.gif` |
 
 ## Menu nas Configurações
 
@@ -165,3 +165,5 @@ Gerar-exe.cmd             # no Windows: testa e gera dist\TrivoNeutronNova.exe (
 ```
 
 O `.exe` também é gerado pelo GitHub Actions ao criar uma tag `v*` (roda os testes, empacota com compressão, faz um autoteste do executável e publica o `.exe` com o `SHA256.txt`).
+
+
