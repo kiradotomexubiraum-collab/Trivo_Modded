@@ -1,2 +1,8 @@
-dist/
 node_modules/
+*.zip
+*.log
+*.tmp
+*.temp
+*.bak
+.DS_Store
+Thumbs.db

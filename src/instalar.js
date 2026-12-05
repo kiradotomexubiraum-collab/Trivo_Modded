@@ -14,10 +14,50 @@ const patch = require("./patch");
 
 const JANELA = "dist/main/janela.js";
 const TEMA_DIR = path.join(__dirname, "..", "tema");
-const ARQUIVOS_TEMA = ["neutron-nova.css", "neutron-nova-barra.css", "neutron-nova-animacoes.css"];
+const ARQUIVOS_TEMA = ["neutron-nova-barra.css", "neutron-nova-animacoes.css"];
+const gerarTema = require("./gerar-tema");
 // Versões antigas dos CSS (hash). Se o arquivo do usuário for idêntico a uma delas, ele nunca foi editado
 // e pode ser atualizado em silêncio; qualquer outro conteúdo é edição do usuário e é respeitado.
 const CSS_ANTERIORES = { "neutron-nova.css": ["e4fc90533f25ec95ccbc373c3f65611d2d72ade1"] };
+
+/**
+ * Lista temas disponíveis na pasta de presets.
+ * @param {string} perfil - Caminho do perfil do usuário.
+ * @returns {Array<{nome: string, caminho: string}>} Lista de temas.
+ */
+function listarTemas(perfil) {
+  const dir = path.join(perfil, "temas", "presets");
+  if (!fs.existsSync(dir)) return [];
+  const arquivos = fs.readdirSync(dir).filter(n => /\.preset\.json$/.test(n));
+  return arquivos.map(n => ({ nome: n.replace(".preset.json", ""), caminho: path.join(dir, n) }));
+}
+
+/**
+ * Carrega o preset de um tema específico.
+ * @param {string} perfil - Caminho do perfil do usuário.
+ * @param {string} nome - Nome do tema (sem .preset.json).
+ * @returns {Object|null} Objeto do preset ou null se não encontrado.
+ */
+function carregarTema(perfil, nome) {
+  const caminho = path.join(perfil, "temas", "presets", nome + ".preset.json");
+  if (fs.existsSync(caminho)) {
+    return JSON.parse(fs.readFileSync(caminho, "utf8"));
+  }
+  return null;
+}
+
+/**
+ * Salva um preset de tema.
+ * @param {string} perfil - Caminho do perfil do usuário.
+ * @param {string} nome - Nome do tema (sem .preset.json).
+ * @param {Object} dados - Dados do preset.
+ */
+function salvarTema(perfil, nome, dados) {
+  const dir = path.join(perfil, "temas", "presets");
+  fs.mkdirSync(dir, { recursive: true });
+  const caminho = path.join(dir, nome + ".preset.json");
+  fs.writeFileSync(caminho, JSON.stringify(dados, null, 2), "utf8");
+}
 const sha1 = (b) => crypto.createHash("sha1").update(b).digest("hex");
 
 // ---------- utilidades ----------
@@ -120,16 +160,42 @@ function gravarConfig(perfil, parcial) {
     ativo: atual.ativo === true,
     fundo: typeof atual.fundo === "string" ? atual.fundo : "",
     animacoes: atual.animacoes !== false,
+    presetAtivo: typeof atual.presetAtivo === "string" ? atual.presetAtivo : "neutron-nova", // padrão "neutron-nova"
     ...parcial,
   };
   fs.mkdirSync(path.join(perfil, "temas"), { recursive: true });
   fs.writeFileSync(path.join(perfil, "temas", "neutron-nova.json"), JSON.stringify(cfg, null, 2), "utf8");
 }
-/** Copia os CSS do tema para o perfil. Arquivo que já existe só é trocado quando `sobrescrever`
- *  (e a versão anterior vira .bak): assim uma reaplicação automática não apaga as suas edições. */
+/** 
+ * Copia os CSS do tema para o perfil e também os presets iniciais.
+ * Arquivo que já existe só é trocado quando `sobrescrever` (e a versão anterior vira .bak):
+ * assim uma reaplicação automática não apaga as suas edições.
+ * Também copia presets de TEMA_DIR/presets/ para o perfil, sem sobrescrever se já existirem.
+ */
 function copiarTema(perfil, sobrescrever) {
   const dir = path.join(perfil, "temas");
   fs.mkdirSync(dir, { recursive: true });
+  gerarSeHouverPreset(perfil, sobrescrever);
+
+  // Copia presets iniciais de TEMA_DIR/presets/ (se existirem), sem sobrescrever o que já existe no perfil
+  const dirPresetsOrigem = path.join(TEMA_DIR, "presets");
+  if (fs.existsSync(dirPresetsOrigem)) {
+    const arquivosOrigem = fs.readdirSync(dirPresetsOrigem).filter(n => /\.preset\.json$/.test(n));
+    for (const arquivo of arquivosOrigem) {
+      const nomePreset = arquivo.replace(".preset.json", "");
+      const destinoPreset = path.join(dir, "presets", nomePreset + ".preset.json");
+      const origemPreset = path.join(dirPresetsOrigem, arquivo);
+      
+      // Cria pasta de presets no perfil se não existir
+      fs.mkdirSync(path.join(dir, "presets"), { recursive: true });
+      
+      // Só copia se o arquivo de destino não existir (não sobrescreve)
+      if (!fs.existsSync(destinoPreset)) {
+        fs.copyFileSync(origemPreset, destinoPreset);
+      }
+    }
+  }
+
   for (const nome of ARQUIVOS_TEMA) {
     // readFileSync/writeFileSync (e não copyFileSync): funcionam com os arquivos de dentro do executável do pkg
     const novo = fs.readFileSync(path.join(TEMA_DIR, nome));
@@ -144,6 +210,27 @@ function copiarTema(perfil, sobrescrever) {
     fs.writeFileSync(destino, novo);
   }
 }
+/** 
+ * Gera o neutron-nova.css a partir do preset.
+ * O neutron-nova.css sai do preset (neutron-nova.preset.json). 
+ * O preset do usuário nunca é sobrescrito.
+ * Também passa o presetAtivo para gerarTema.gerar().
+ */
+function gerarSeHouverPreset(perfil, forcar) {
+  const dir = path.join(perfil, "temas");
+  fs.mkdirSync(dir, { recursive: true });
+  const presetPadraoDestino = path.join(dir, "neutron-nova.preset.json");
+  const presetPadraoOrigem = path.join(TEMA_DIR, "neutron-nova.preset.json");
+  if (!existe(presetPadraoDestino) && existe(presetPadraoOrigem)) {
+    fs.copyFileSync(presetPadraoOrigem, presetPadraoDestino);
+  }
+  const cfg = lerConfig(perfil);
+  const presetAtivo = cfg && cfg.presetAtivo ? cfg.presetAtivo : "neutron-nova";
+  const r = gerarTema.gerar(dir, { anteriores: CSS_ANTERIORES["neutron-nova.css"], forcar, presetAtivo });
+  if (r === "pulado") console.log("Seu neutron-nova.css foi editado à mão, então o preset não foi aplicado. Use: node src\\instalar.js gerar --forcar (guarda um .bak).");
+  return r;
+}
+
 const arquivoEstado = (perfil) => path.join(perfil, "temas", "neutron-nova.estado.json");
 function lerEstado(perfil) {
   try { return JSON.parse(fs.readFileSync(arquivoEstado(perfil), "utf8")); } catch { return null; }
@@ -513,9 +600,13 @@ async function main() {
       await animacoesLigarDesligar(args, args._[1] === "ligar");
     }
     else if (cmd === "verificar") verificar();
+    else if (cmd === "gerar") {
+      const r = gerarSeHouverPreset(perfilDe(args), !!args.forcar);
+      console.log(r === "gerado" ? "Tema regenerado a partir do preset. Com o Trivo aberto, Ctrl+Shift+N duas vezes." : r === "sem-preset" ? "Não achei o preset: rode a instalação primeiro." : "Nada feito.");
+    }
     else if (cmd === "menu") await menu(args);
     else if (!cmd) await assistente(args);
-    else throw new Error(`comando desconhecido: ${cmd}. Use: instalar | voltar | ligar | desligar | animacoes | status | abrir | atalho | verificar | menu`);
+    else throw new Error(`comando desconhecido: ${cmd}. Use: instalar | voltar | ligar | desligar | animacoes | status | abrir | atalho | verificar | gerar | menu`);
   } catch (e) {
     console.error(`\nErro: ${e.message}${dicaDeErro(e)}`);
     process.exitCode = 1;
@@ -525,4 +616,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { instalar, voltar, status, abrir, verificar, animacoesLigarDesligar };
+module.exports = { instalar, voltar, status, abrir, verificar, animacoesLigarDesligar, gerarSeHouverPreset };

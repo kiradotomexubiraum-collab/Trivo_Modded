@@ -4,6 +4,7 @@
         let chaveBarra = null;
         let chaveAnim = null;
         let contadorEsqueleto = 0;
+        const uploads = new Map();
         // Só mexe na página do Trivo. Usa a checagem do próprio app quando existe; se não, cai no domínio.
         const naOrigem = () => {
             if (janela.isDestroyed())
@@ -56,37 +57,107 @@
             await janela.webContents.insertCSS(NEUTRON.cssCartao()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptCartao(NEUTRON.config().ativo)).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptMenu()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptTemas()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptVideo()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptSemLimite()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptChatMidia()).catch(() => null);
         };
         const avisarPagina = () => {
             if (janela.isDestroyed())
                 return;
             void janela.webContents
                 .executeJavaScript("window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ");" +
-                "window.__neutronMenu && window.__neutronMenu.atualizar(" + JSON.stringify(NEUTRON.cfgPagina()) + ");")
+                "window.__neutronMenu && window.__neutronMenu.atualizar(" + JSON.stringify(NEUTRON.cfgPagina()) + ");" +
+                NEUTRON.scriptVideo())
                 .catch(() => null);
+        };
+        // cores da aba Temas: valida, junta ao preset salvo, grava e reaplica o CSS (só se o tema estiver ligado)
+        const aplicarPreset = async (bruto) => {
+            let dados = null;
+            try {
+                dados = JSON.parse(bruto);
+            }
+            catch {
+                return;
+            }
+            const limpo = {};
+            for (const tema of ["escuro", "claro"]) {
+                const t = dados && dados[tema];
+                if (!t || typeof t !== "object")
+                    continue;
+                limpo[tema] = {};
+                for (const k of ["fundo", "principal", "destaque", "texto", "texto_secundario"]) {
+                    if (typeof t[k] === "string" && /^#[0-9a-f]{6}$/i.test(t[k]))
+                        limpo[tema][k] = t[k].toLowerCase();
+                }
+            }
+            if (!Object.keys(limpo).length)
+                return;
+            let atual = {};
+            try {
+                atual = JSON.parse(nn_fs.readFileSync(NEUTRON.arquivo("neutron-nova.preset.json"), "utf8"));
+            }
+            catch { /* sem preset ainda: começa do que foi salvo agora */ }
+            const juntado = {
+                ...atual,
+                escuro: { ...(atual.escuro || {}), ...(limpo.escuro || {}) },
+                claro: { ...(atual.claro || {}), ...(limpo.claro || {}) },
+            };
+            try {
+                nn_fs.mkdirSync(nn_path.dirname(NEUTRON.arquivo("x")), { recursive: true });
+                nn_fs.writeFileSync(NEUTRON.arquivo("neutron-nova.preset.json"), JSON.stringify(juntado, null, 2), "utf8");
+            }
+            catch {
+                return;
+            }
+            await tirar();
+            if (NEUTRON.config().ativo)
+                await colocarNaPagina();
+            avisarPagina();
         };
         const origemDe = (u) => {
             try {
-                return new URL(u).origin;
+                const url = new URL(u);
+                return url.protocol === "https:" ? url.origin : "";
             }
             catch {
                 return "";
             }
+        };
+        // tira na hora o vídeo de fundo quando o usuário troca para imagem/GIF
+        const limparVideoDaPagina = () => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents.executeJavaScript(
+                "(function(){" +
+                "var v=document.getElementById('nn-video-fundo');" +
+                "if(v){try{v.pause();}catch(e){}v.removeAttribute('src');try{v.load();}catch(e){}if(v.parentNode)v.parentNode.removeChild(v);}" +
+                "var o=document.getElementById('nn-video-overlay');if(o&&o.parentNode)o.parentNode.removeChild(o);" +
+                "document.documentElement.classList.remove('nn-com-video');" +
+                "})();"
+            ).catch(() => null);
         };
         // mudanças vindas do menu das Configurações: filtra, grava e reaplica o que for preciso
         const aplicarCfg = async (bruto) => {
             const parcial = NEUTRON.validar(bruto);
             if (!Object.keys(parcial).length || !NEUTRON.config().existe)
                 return;
+            // trocar para imagem/GIF desliga o vídeo, mesmo que a mensagem não mande video:""
+            if (parcial.fundo !== undefined && parcial.fundo !== "" && parcial.video === undefined && parcial.tipoFundo !== "video")
+                parcial.video = "";
             const antes = NEUTRON.config();
             NEUTRON.gravar(parcial);
             const depois = NEUTRON.config();
             await tirar();
             if (depois.ativo)
                 await Promise.all([colocarNaPagina(), colocarNaBarra()]);
-            // a CSP só libera a origem de uma imagem nova quando a página recarrega
-            const recarregar = parcial.fundo !== undefined && depois.fundo && depois.fundo !== antes.fundo &&
-                origemDe(depois.fundo) !== origemDe(antes.fundo);
+            // a CSP só libera a origem de uma imagem/vídeo nova quando a página recarrega
+            const recarregar = (parcial.fundo !== undefined && depois.fundo && depois.fundo !== antes.fundo &&
+                origemDe(depois.fundo) !== origemDe(antes.fundo)) ||
+                (parcial.video !== undefined && depois.video && depois.video !== antes.video &&
+                    origemDe(depois.video) !== origemDe(antes.video));
+            if (parcial.fundo !== undefined && depois.fundo && !depois.video)
+                limparVideoDaPagina();
             if (recarregar && !janela.isDestroyed())
                 janela.webContents.reload();
             else
@@ -141,6 +212,61 @@
             chaveBarra = null;
             void colocarNaBarra();
         });
+        // compacta pastas/vários itens num .zip temporário (usado pelo upload de conjuntos)
+        const compactarCaminhos = (caminhos) => {
+            const stat = (c) => {
+                try {
+                    return nn_fs.statSync(c);
+                }
+                catch {
+                    return null;
+                }
+            };
+            const validos = caminhos.filter((c) => stat(c));
+            if (!validos.length)
+                throw new Error("nada para compactar");
+            const nome = validos.length === 1 && stat(validos[0]).isDirectory() ? nn_path.basename(validos[0]) : "arquivos-" + Date.now();
+            const destino = nn_path.join(nn_os.tmpdir(), nome + ".zip");
+            try {
+                nn_fs.unlinkSync(destino);
+            }
+            catch { /* ainda não existe */ }
+            if (process.platform === "win32") {
+                const aspas = (v) => "'" + String(v).replace(/'/g, "''") + "'";
+                const lista = validos.map(aspas).join(",");
+                const cmd = "Compress-Archive -LiteralPath " + lista + " -DestinationPath " + aspas(destino) + " -Force";
+                nn_cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", cmd], { stdio: "ignore", windowsHide: true });
+            }
+            else {
+                nn_cp.execFileSync("zip", ["-r", destino, ...validos], { stdio: "ignore" });
+            }
+            if (!nn_fs.existsSync(destino))
+                throw new Error("zip não gerado");
+            return destino;
+        };
+        const responderUpload = (id, url) => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents.executeJavaScript("window.__neutronChatMidia && window.__neutronChatMidia.receberUpload(" +
+                JSON.stringify(String(id || "")) + "," + JSON.stringify(String(url || "")) + ");").catch(() => null);
+        };
+        const enviarParaCatbox = async (buf, nome) => {
+            const grande = buf.length > 200 * 1024 * 1024;
+            const destino = grande ? "https://litterbox.catbox.moe/resources/internals/api.php" : "https://catbox.moe/user/api.php";
+            const form = new FormData();
+            form.append("reqtype", "fileupload");
+            if (grande)
+                form.append("time", "72h");
+            form.append("fileToUpload", new Blob([buf]), String(nome || "arquivo"));
+            const buscar = typeof fetch === "function" ? fetch : nn_electron.net.fetch;
+            const resposta = await buscar(destino, { method: "POST", body: form });
+            if (!resposta.ok)
+                throw new Error("HTTP " + resposta.status);
+            const texto = String(await resposta.text()).trim();
+            if (!/^https?:\/\//i.test(texto))
+                throw new Error(texto || "resposta inválida");
+            return texto;
+        };
         // o cartão avisa pelo console: "__NEUTRON__:ligar" / "__NEUTRON__:desligar"
         janela.webContents.on("console-message", (evento, nivel, mensagem) => {
             const texto = evento && typeof evento.message === "string" ? evento.message : mensagem;
@@ -152,14 +278,158 @@
                 void definirAtivo(true);
             else if (comando === "desligar")
                 void definirAtivo(false);
+            else if (comando.startsWith("preset:")) {
+                void aplicarPreset(comando.slice(7));
+            }
             else if (comando.startsWith("cfg:")) {
                 let bruto = null;
                 try {
-                    bruto = JSON.parse(comando.slice(4));
+                bruto = JSON.parse(comando.slice(4));
                 }
                 catch { /* mensagem inválida: ignora */ }
                 void aplicarCfg(bruto);
             }
+            else if (comando.startsWith("salvar-preset:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(14));
+                    const nome = String(msg && msg.nome || "").replace(/[^a-zA-Z0-9_-]/g, "");
+                    if (!nome || nome === "neutron-nova") return;
+                    const limpo = neutronMesclarPreset(NEUTRON_PRESET_PADRAO, msg.dados);
+                    nn_fs.mkdirSync(NEUTRON.arquivo("presets"), { recursive: true });
+                    nn_fs.writeFileSync(NEUTRON.arquivo("presets/" + nome + ".preset.json"), JSON.stringify(limpo, null, 2), "utf8");
+                    void aplicarPreset(JSON.stringify(limpo));
+                } catch { }
+            }
+            else if (comando.startsWith("salvar-video:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(13));
+                    const ext = nn_path.extname(String(msg && msg.nome || "")).toLowerCase();
+                    if (ext !== ".mp4" && ext !== ".webm") return;
+                    const dados = String(msg && msg.dados || "");
+                    if (!dados) return;
+                    const buf = Buffer.from(dados, "base64");
+                    if (!buf.length || buf.length > 25 * 1024 * 1024) return;
+                    const destino = NEUTRON.arquivo("fundo-custom" + ext);
+                    nn_fs.mkdirSync(nn_path.dirname(destino), { recursive: true });
+                    nn_fs.writeFileSync(destino, buf);
+                    void aplicarCfg({ video: destino, tipoFundo: "video" });
+                } catch { }
+            }
+            else if (comando.startsWith("upload-arquivo:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(15));
+                    const id = String(msg && msg.id || "");
+                    if (!id) return;
+                    const up = uploads.get(id) || { nome: String(msg.nome || "arquivo"), total: Number(msg.total) || 1, partes: [], recebidas: 0 };
+                    up.partes[Number(msg.parte) || 0] = Buffer.from(String(msg.dados || ""), "base64");
+                    up.recebidas++;
+                    uploads.set(id, up);
+                    if (up.recebidas >= up.total) {
+                        uploads.delete(id);
+                        const buf = Buffer.concat(up.partes);
+                        if (!buf.length || buf.length > 1024 * 1024 * 1024) { responderUpload(id, ""); return; }
+                        void enviarParaCatbox(buf, up.nome).then((url) => responderUpload(id, url)).catch(() => responderUpload(id, ""));
+                    }
+                } catch { }
+            }
+            else if (comando.startsWith("upload-arquivos:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(16));
+                    const id = String(msg && msg.id || "");
+                    const caminhos = Array.isArray(msg && msg.caminhos) ? msg.caminhos.filter((c) => typeof c === "string" && c) : [];
+                    if (!id || !caminhos.length) return;
+                    void (async () => {
+                        let temp = null;
+                        try {
+                            let buf, nome;
+                            const unico = caminhos.length === 1 && nn_fs.statSync(caminhos[0]).isFile();
+                            if (unico) {
+                                buf = nn_fs.readFileSync(caminhos[0]);
+                                nome = nn_path.basename(caminhos[0]);
+                            }
+                            else {
+                                temp = compactarCaminhos(caminhos);
+                                buf = nn_fs.readFileSync(temp);
+                                nome = nn_path.basename(temp);
+                            }
+                            if (!buf.length || buf.length > 1024 * 1024 * 1024) { responderUpload(id, ""); return; }
+                            const url = await enviarParaCatbox(buf, nome);
+                            responderUpload(id, url);
+                        }
+                        catch {
+                            responderUpload(id, "");
+                        }
+                        finally {
+                            if (temp) {
+                                try {
+                                    nn_fs.unlinkSync(temp);
+                                }
+                                catch { /* já foi */ }
+                            }
+                        }
+                    })();
+                } catch { }
+            }
+            else if (comando.startsWith("carregar-preset:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(16));
+                    const pedido = String(msg && msg.nome || "").trim();
+                    const embutido = neutronPresetEmbutido(pedido);
+                    if (embutido) {
+                        void aplicarPreset(JSON.stringify({ escuro: embutido.escuro, claro: embutido.claro }));
+                        return;
+                    }
+                    const nome = pedido.replace(/[^a-zA-Z0-9_-]/g, "");
+                    if (!nome) return;
+                    const lido = nn_fs.readFileSync(NEUTRON.arquivo("presets/" + nome + ".preset.json"), "utf8");
+                    void aplicarPreset(lido);
+                } catch { }
+            }
+            else if (comando.startsWith("excluir-preset:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(15));
+                    let nome = String(msg && msg.nome || "").trim();
+                    if (neutronPresetEmbutido(nome)) return;
+                    nome = nn_path.basename(nome.replace(/\\/g, "/"));
+                    if (!nome || nome === "." || nome === ".." || /[\/\\]/.test(nome)) return;
+                    nome = nome.replace(/\.(preset\.)?json$/i, "").replace(/[^a-zA-Z0-9_-]/g, "");
+                    if (!nome || nome === "neutron-nova") return;
+                    for (const arq of [nome + ".preset.json", nome + ".json"]) {
+                        try {
+                            nn_fs.unlinkSync(NEUTRON.arquivo("presets/" + arq));
+                        }
+                        catch { /* arquivo não existe */ }
+                    }
+                    NEUTRON._cache = null;
+                    if (NEUTRON.config().presetAtivo === nome) {
+                        NEUTRON.gravar({ presetAtivo: "neutron-nova" });
+                        try {
+                            nn_fs.writeFileSync(NEUTRON.arquivo("neutron-nova.preset.json"), JSON.stringify(NEUTRON_PRESET_PADRAO, null, 2), "utf8");
+                        }
+                        catch { /* sem permissão */ }
+                        void aplicarCfg({ presetAtivo: "neutron-nova" });
+                    }
+                } catch { }
+            }
+        });
+
+        // F5 grava o contêiner dos Ajustes (menu + painel) em diagnostico-conteudo.html (abra Configurações > Aparência antes)
+        janela.webContents.on("before-input-event", (evento, entrada) => {
+            if (entrada.type !== "keyDown" || entrada.key !== "F5" || entrada.control || entrada.shift || entrada.alt)
+                return;
+            evento.preventDefault();
+            void janela.webContents.executeJavaScript(NEUTRON.scriptConteudo()).then((html) => {
+                nn_fs.writeFileSync(NEUTRON.perfil("diagnostico-conteudo.html"), html || "<!-- ajustes nao achados: abra Configuracoes antes de F5 -->", "utf8");
+            }).catch(() => { });
+        });
+        // F6 grava o HTML do menu lateral de Configurações (abra Configurações antes) em diagnostico-menu.html
+        janela.webContents.on("before-input-event", (evento, entrada) => {
+            if (entrada.type !== "keyDown" || entrada.key !== "F6" || entrada.control || entrada.shift || entrada.alt)
+                return;
+            evento.preventDefault();
+            void janela.webContents.executeJavaScript(NEUTRON.scriptMenuLateral()).then((html) => {
+                nn_fs.writeFileSync(NEUTRON.perfil("diagnostico-menu.html"), html || "<!-- menu nao achado: abra Configuracoes antes de F6 -->", "utf8");
+            }).catch(() => { });
         });
         janela.webContents.on("before-input-event", (evento, entrada) => {
             if (entrada.type !== "keyDown")

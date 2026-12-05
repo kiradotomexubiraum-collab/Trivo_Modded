@@ -10,6 +10,7 @@ const asar = require("../src/asar");
 const fuses = require("../src/fuses");
 const patch = require("../src/patch");
 const { instalar, voltar, abrir, animacoesLigarDesligar } = require("../src/instalar");
+const gerarTema = require("../src/gerar-tema");
 
 const JANELA_FALSA = `"use strict";
 const electron_1 = require("electron");
@@ -51,8 +52,9 @@ function executar(src, userData) {
   const eletron = { app: { getPath: () => userData }, session: { fromPartition: () => sessao } };
   const mod = { exports: {} };
   const req = (n) => (n === "electron" ? eletron : n === "./sessao" ? { pertenceAOrigem: (u, o) => u.startsWith(o) } : require(n));
-  vm.runInNewContext(src, { require: req, module: mod, exports: mod.exports, URL, console }, { filename: "janela.js" });
-  return { api: mod.exports, sessao };
+  const contexto = { require: req, module: mod, exports: mod.exports, URL, console, __NEUTRON_TESTE: true };
+  vm.runInNewContext(src, contexto, { filename: "janela.js" });
+  return { api: mod.exports, sessao, teste: contexto.__nnTeste };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -162,6 +164,31 @@ const compila = (src) => new vm.Script(src);
     let r;
     sessao.csp({ responseHeaders: { "Content-Security-Policy": ["default-src 'self'"] } }, (x) => { r = x; });
     assert.equal(r.responseHeaders["Content-Security-Policy"][0], "default-src 'self'");
+  });
+  await t("módulo executa: CSP libera media-src para vídeo (https e arquivos locais)", async () => {
+    const { api, sessao } = executar(patch.aplicar(JANELA_FALSA), perfilTema("csp5", { ativo: true, fundo: "", video: "https://cdn.exemplo.test/clipe.mp4" }));
+    api.sessaoDoTrivo("o", "v");
+    let r;
+    sessao.csp({ responseHeaders: { "Content-Security-Policy": ["default-src 'self'"] } }, (x) => { r = x; });
+    const csp = r.responseHeaders["Content-Security-Policy"][0];
+    assert.match(csp, /media-src [^;]*'self'/);
+    assert.match(csp, /media-src [^;]*data:/);
+    assert.match(csp, /media-src [^;]*blob:/);
+    assert.match(csp, /media-src [^;]*file:/);
+    assert.match(csp, /media-src [^;]*https:\/\/cdn\.exemplo\.test/);
+  });
+  await t("módulo executa: CSP preserva os domínios do Trivo e libera Catbox/Litterbox", async () => {
+    const { api, sessao } = executar(patch.aplicar(JANELA_FALSA), perfilTema("csp6", { ativo: true, fundo: "" }));
+    api.sessaoDoTrivo("o", "v");
+    let r;
+    sessao.csp({ responseHeaders: { "Content-Security-Policy": ["default-src 'self' https://trivo.app.br; img-src 'self' https://cdn.trivo.app.br"] } }, (x) => { r = x; });
+    const csp = r.responseHeaders["Content-Security-Policy"][0];
+    assert.match(csp, /default-src 'self' https:\/\/trivo\.app\.br/);
+    assert.match(csp, /img-src [^;]*https:\/\/cdn\.trivo\.app\.br/);
+    assert.match(csp, /img-src [^;]*https:\/\/files\.catbox\.moe/);
+    assert.match(csp, /img-src [^;]*https:\/\/litterbox\.catbox\.moe/);
+    assert.match(csp, /connect-src [^;]*https:\/\/catbox\.moe/);
+    assert.match(csp, /connect-src [^;]*https:\/\/trivo\.app\.br/);
   });
   await t("janela executa: CSS entra, Ctrl+Shift+N e o cartão ligam/desligam, F8 grava diagnóstico", async () => {
     const perfil = perfilTema("jan1");
@@ -292,6 +319,92 @@ const compila = (src) => new vm.Script(src);
     assert.ok(!j.insertCSS.some((c) => c.includes("--blue:red")), "tema continua desligado");
     msgCfg(janela, { ativo: true }); await tick(); await tick(); await tick();
     assert.ok(j.insertCSS.some((c) => c.includes("--blue:red") && c.includes("--nn-escurecer:0.7")), "ligar pelo menu aplica já com o escurecimento escolhido");
+  });
+  await t("menu: vídeo só aceita https ou arquivo local do tema; tipoFundo acompanha", async () => {
+    const { perfil, janela } = abrirJanela("video1", { ativo: true, fundo: "", animacoes: true });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick();
+    msgCfg(janela, { video: "https://cdn.exemplo.test/a.mp4" }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).video, "https://cdn.exemplo.test/a.mp4");
+    assert.equal(jsonGravado(perfil).tipoFundo, "video");
+    for (const ruim of [{ video: "http://inseguro.test/a.mp4" }, { video: "javascript:alert(1)" }, { video: 42 }, { video: "C:\\fora\\a.mp4" }]) {
+      msgCfg(janela, ruim); await tick(); await tick();
+    }
+    assert.equal(jsonGravado(perfil).video, "https://cdn.exemplo.test/a.mp4", "vídeos inválidos ignorados");
+    const local = path.join(perfil, "temas", "fundo-custom.webm");
+    msgCfg(janela, { video: local }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).video, local);
+    msgCfg(janela, { video: "" }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).video, "");
+    assert.equal(jsonGravado(perfil).tipoFundo, "imagem");
+  });
+  await t("config: lê video/presetAtivo e validar recusa valores inválidos", async () => {
+    const { perfil, janela, j } = abrirJanela("cfg1", { ativo: true, fundo: "", animacoes: true, video: "https://cdn.exemplo.test/a.mp4", presetAtivo: "meu-preset" });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    const menu = j.js.find((c) => c.includes("function neutronMenu"));
+    assert.ok(menu.includes('"video":"https://cdn.exemplo.test/a.mp4"'), "config leu o video");
+    assert.ok(menu.includes('"presetAtivo":"meu-preset"'), "config leu o presetAtivo");
+    const antes = fs.readFileSync(path.join(perfil, "temas", "neutron-nova.json"), "utf8");
+    for (const ruim of [{ video: "http://inseguro.test/a.mp4" }, { video: "javascript:alert(1)" }, { presetAtivo: "com espaço" }, { presetAtivo: "x".repeat(41) }]) {
+      msgCfg(janela, ruim); await tick(); await tick();
+    }
+    assert.equal(fs.readFileSync(path.join(perfil, "temas", "neutron-nova.json"), "utf8"), antes, "valores inválidos ignorados");
+    msgCfg(janela, { video: "https://cdn.exemplo.test/b.webm", presetAtivo: "outro_preset-2" }); await tick(); await tick(); await tick();
+    assert.equal(jsonGravado(perfil).video, "https://cdn.exemplo.test/b.webm");
+    assert.equal(jsonGravado(perfil).presetAtivo, "outro_preset-2");
+  });
+  await t("presets: mescla com o padrão, ignora cores inválidas e nomes reservados", async () => {
+    const perfil = perfilTema("mix1", { ativo: true, fundo: "" });
+    const dir = path.join(perfil, "temas", "presets");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "custom.preset.json"), JSON.stringify({ escuro: { fundo: "#000000", principal: "#ff0000", destaque: "vermelho" }, claro: { texto: "#123456" } }));
+    fs.writeFileSync(path.join(dir, "neutron-nova.preset.json"), JSON.stringify({ escuro: { principal: "#111111" } }));
+    fs.writeFileSync(path.join(dir, "Padrão.preset.json"), JSON.stringify({ escuro: { principal: "#222222" } }));
+    const { api } = executar(patch.aplicar(JANELA_FALSA), perfil);
+    const janela = { webContents: wc("https://trivo.app.br/app"), isDestroyed: () => false };
+    const barra = { webContents: wc("file:///barra.html"), isDestroyed: () => false };
+    api.criarJanela({ criar: () => janela, criarBarra: () => barra, origem: "https://trivo.app.br" });
+    janela.webContents.emitir("dom-ready"); await tick(); await tick(); await tick();
+    const sc = janela.webContents.c.js.find((c) => c.includes("window.__neutronPresets="));
+    assert.ok(sc, "script dos presets enviado");
+    const ini = sc.indexOf("window.__neutronPresets=") + "window.__neutronPresets=".length;
+    const fim = sc.indexOf(";window.__neutronPresetAtivo=");
+    const lista = JSON.parse(sc.slice(ini, fim));
+    assert.deepEqual(lista.map((p) => p.nome), ["custom"], "neutron-nova e Padrão ignorados");
+    const c = lista[0];
+    assert.equal(c.escuro.principal, "#ff0000");
+    assert.equal(c.escuro.destaque, "#b49cff", "cor inválida cai no padrão");
+    assert.equal(c.escuro.fundo, "#000000", "fundo do preset é preservado");
+    assert.equal(c.claro.fundo, "#f4f7fa", "fundo ausente cai no padrão");
+    assert.equal(c.claro.texto, "#123456");
+    assert.equal(c.claro.principal, "#5b3fc4", "cor ausente cai no padrão");
+  });
+  await t("chat: classifica URLs de mídia/arquivo e ignora links comuns", () => {
+    const { teste } = executar(patch.aplicar(JANELA_FALSA), perfilTema("chat1"));
+    const c = teste.classificarMidia;
+    assert.equal(c("https://files.catbox.moe/abc.png"), "imagem");
+    assert.equal(c("https://litterbox.catbox.moe/resources/internals/api.php"), "arquivo");
+    assert.equal(c("https://exemplo.test/foto.jpg"), "imagem");
+    assert.equal(c("https://exemplo.test/anim.gif"), "imagem");
+    assert.equal(c("https://exemplo.test/clipe.webm"), "video");
+    assert.equal(c("https://exemplo.test/pacote.zip"), "arquivo");
+    assert.equal(c("https://exemplo.test/audio.mp3"), "arquivo");
+    assert.equal(c("https://exemplo.test/pagina"), "");
+    assert.equal(c("javascript:alert(1)"), "");
+    assert.equal(c(42), "");
+  });
+  await t("chat: link de mídia é marcado uma única vez (idempotência)", () => {
+    const { teste } = executar(patch.aplicar(JANELA_FALSA), perfilTema("chat2"));
+    const marcar = teste.marcarMidia;
+    const attrs = {};
+    const el = {
+      hasAttribute: (n) => Object.prototype.hasOwnProperty.call(attrs, n),
+      getAttribute: (n) => attrs[n],
+      setAttribute: (n, v) => { attrs[n] = v; },
+    };
+    assert.equal(marcar(el), true);
+    assert.equal(marcar(el), false, "não processa duas vezes");
+    assert.equal(attrs["data-nn-processado"], "1");
+    assert.equal(marcar(null), false);
   });
   await t("F7: grava o esqueleto do layout (até 5 arquivos por sessão)", async () => {
     const { perfil, janela } = abrirJanela("f7", { ativo: false, fundo: "" });
@@ -552,21 +665,24 @@ const compila = (src) => new vm.Script(src);
     const c = cfgDe(v.perfil);
     assert.equal(c.escurecer, 0.7); assert.equal(c.cor, "#aabbcc"); assert.equal(c.animacoes, false);
   });
-  await t("CSS antigo sem edições é atualizado em silêncio; CSS editado é respeitado", async () => {
+  await t("CSS gerado: muda com o preset; edição à mão é respeitada; Instalar troca e guarda .bak", async () => {
     const v = await novoTrivo("css1");
     await instalar({ ...v.args, silencioso: true });
     const css = path.join(v.perfil, "temas", "neutron-nova.css");
-    const novo = fs.readFileSync(css, "utf8");
-    assert.ok(novo.includes("var(--nn-escurecer, 0.4)"), "CSS novo usa a variável");
-    // o CSS da versão anterior era este mesmo, com 0.40 fixo
-    const antigo = novo.split("var(--nn-escurecer, 0.4)").join("0.40").replace("/* escurecimento da imagem: ajuste no menu Neutron Nova (Configurações) ou troque o 0.4 aqui */", "/* escurecimento da imagem: mexa no 0.40 */");
-    fs.writeFileSync(css, antigo);
+    const preset = path.join(v.perfil, "temas", "neutron-nova.preset.json");
+    assert.ok(fs.readFileSync(css, "utf8").includes("var(--nn-escurecer, 0.4)"), "CSS gerado usa a variável");
+    const p = JSON.parse(fs.readFileSync(preset, "utf8"));
+    p.fundo.escurecimento = 0.6;
+    fs.writeFileSync(preset, JSON.stringify(p));
     await instalar({ ...v.args, silencioso: true });
-    assert.equal(fs.readFileSync(css, "utf8"), novo, "versão antiga intacta foi atualizada");
-    assert.ok(!fs.existsSync(css + ".bak"), "sem .bak: não havia edição a guardar");
-    fs.writeFileSync(css, antigo + "\n/* meu ajuste */");
+    assert.ok(fs.readFileSync(css, "utf8").includes("var(--nn-escurecer, 0.6)"), "preset novo regenera o CSS em silêncio");
+    fs.writeFileSync(css, fs.readFileSync(css, "utf8") + "\n/* meu ajuste */");
     await instalar({ ...v.args, silencioso: true });
     assert.ok(fs.readFileSync(css, "utf8").includes("meu ajuste"), "edição do usuário respeitada");
+    assert.ok(!fs.existsSync(css + ".bak"), "sem .bak quando não houve troca");
+    await instalar({ ...v.args, silencioso: false, sim: true });
+    assert.ok(!fs.readFileSync(css, "utf8").includes("meu ajuste"), "Instalar troca o CSS editado");
+    assert.ok(fs.readFileSync(css + ".bak", "utf8").includes("meu ajuste"), "e guarda a edição em .bak");
   });
   await t("blocos desatualizados: abrir e o assistente detectam e atualizam", async () => {
     const v = await novoTrivo("an4");
@@ -593,5 +709,33 @@ const compila = (src) => new vm.Script(src);
     assert.equal(r.codigo, 1);
   });
 
+  await t("gerador: preset padrão gera CSS completo e sem undefined/NaN", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "gt-"));
+    fs.copyFileSync(path.join(__dirname, "..", "tema", "neutron-nova.preset.json"), path.join(d, "neutron-nova.preset.json"));
+    assert.equal(gerarTema.gerar(d), "gerado");
+    const css = fs.readFileSync(path.join(d, "neutron-nova.css"), "utf8");
+    assert.ok(css.includes(gerarTema.MARCA) && css.includes("--fundo-imagem: url(\"https://i.vgy.me/nRrqd7.jpg\")"));
+    assert.ok(!/undefined|NaN/.test(css));
+  });
+  await t("gerador: troca de cor no preset aparece no CSS; cor inválida dá erro claro", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "gt-"));
+    const p = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "tema", "neutron-nova.preset.json"), "utf8"));
+    p.escuro.principal = "#ff0000";
+    fs.writeFileSync(path.join(d, "neutron-nova.preset.json"), JSON.stringify(p));
+    gerarTema.gerar(d);
+    assert.ok(fs.readFileSync(path.join(d, "neutron-nova.css"), "utf8").includes("--blue: #ff0000"));
+    p.escuro.principal = "vermelho";
+    fs.writeFileSync(path.join(d, "neutron-nova.preset.json"), JSON.stringify(p));
+    assert.throws(() => gerarTema.gerar(d), /cor inválida no preset: "vermelho"/);
+  });
+  await t("gerador: CSS editado à mão é respeitado (pulado), --forcar guarda .bak", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "gt-"));
+    fs.copyFileSync(path.join(__dirname, "..", "tema", "neutron-nova.preset.json"), path.join(d, "neutron-nova.preset.json"));
+    gerarTema.gerar(d);
+    fs.appendFileSync(path.join(d, "neutron-nova.css"), "/* mexi */");
+    assert.equal(gerarTema.gerar(d), "pulado");
+    assert.equal(gerarTema.gerar(d, { forcar: true }), "gerado");
+    assert.ok(fs.readFileSync(path.join(d, "neutron-nova.css.bak"), "utf8").includes("/* mexi */"));
+  });
   console.log(`\n${n} testes passaram.`);
 })().catch((e) => { console.error("FALHOU:", e); process.exit(1); });

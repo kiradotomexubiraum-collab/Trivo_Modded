@@ -1,6 +1,6 @@
 {
   "name": "trivo-neutron-nova",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Tema Neutron Nova para o Trivo Desktop: instala, liga/desliga (Ctrl+Shift+N) e volta ao original.",
   "license": "MIT",
   "bin": "src/instalar.js",

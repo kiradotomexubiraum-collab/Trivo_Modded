@@ -16,19 +16,77 @@ Tema roxo com imagem de fundo para o **Trivo Desktop** (Windows). Um executável
 | Abrir o Trivo e manter o tema após atualizações | abra o executável e aperte Enter (ou use **6) Criar atalho** e abra o Trivo por ele) |
 | Voltar ao Trivo original | executável → **5) Voltar ao Trivo original**; ele pergunta antes (Enter = não) |
 | Ligar/desligar as animações | executável → **3) Animações** (ou `animacoes ligar|desligar`); Ctrl+Shift+N duas vezes aplica com o Trivo aberto |
-| Mudar cores/imagem | edite `%APPDATA%\Trivo\temas\neutron-nova.css` (ou use **4) Trocar a imagem**); Ctrl+Shift+N duas vezes para ver |
+| Mudar cores/imagem (preset) | use **Configurações > Aparência > Editar temas** ou edite `%APPDATA%\Trivo\temas\neutron-nova.preset.json` e rode `TrivoNeutronNova.exe gerar`; a imagem é `fundo.url`, as cores ficam em `escuro` e `claro`. Ctrl+Shift+N duas vezes para ver |
+| ~~Mudar cores/imagem~~ (CSS manual) | edite `%APPDATA%\Trivo\temas\neutron-nova.css` (ou use **4) Trocar a imagem**); Ctrl+Shift+N duas vezes para ver |
 | Mudar as animações | edite `%APPDATA%\Trivo\temas\neutron-nova-animacoes.css` |
 | Depois que o Trivo se atualizar | abra o executável: ele oferece reaplicar o tema. Se a versão nova for desconhecida, não altera nada e o Trivo continua sem tema |
 | Depois de baixar uma versão nova deste programa | abra o executável: se os blocos instalados no Trivo forem de uma versão anterior, ele avisa e oferece atualizar. Os CSS que você editou só são trocados pelo comando `instalar` (e a sua versão vira `.bak`) |
+
+## Presets incluídos
+
+Além do **Neutron Nova**, o mod já vem com 5 presets prontos (cada um com versão escura e clara harmonizadas):
+
+| Preset | Estilo |
+|---|---|
+| **Midnight OLED** | preto profundo com azul elétrico |
+| **Sakura Neon** | rosa neon sobre fundo quase preto |
+| **Emerald Matrix** | verde esmeralda sobre fundo escuro esverdeado |
+| **Sunset Amber** | laranja e âmbar quentes |
+| **Arctic Ice** | azul gelo e ciano |
+
+Eles são embutidos no código (não dependem de arquivos externos nem de links) e aparecem em **Configurações > Aparência**:
+
+- nos cartões da seção **Tema Custom**, junto do cartão Neutron Nova;
+- na lista **Presets salvos** do editor **Editar temas**.
+
+Dá para aplicar e editar à vontade. Como o Neutron Nova, eles **não têm o botão Excluir**; para guardar uma variação, use **Salvar como novo** com outro nome.
+
+## Enviar arquivos e pastas no chat
+
+No chat do Trivo, o mod adiciona um botão **+** ao lado da caixa de mensagem e também aceita arrastar/soltar:
+
+- **Anexar** pelo botão **+**: escolha um ou vários arquivos;
+- **Arrastar e soltar** arquivos ou pastas direto na conversa;
+- **Colar** um arquivo da área de transferência.
+
+Arquivos são enviados em partes e hospedados no Catbox/Litterbox (limite de 1 GB por envio). Pastas e vários arquivos de uma vez são compactados em `.zip` automaticamente antes do upload.
+
+## Galeria de Wallpapers
+
+O repositório tem uma pasta `wallpapers/` para compartilhar fundos prontos:
+
+- `wallpapers/imagens/` — imagens (PNG, JPG, WEBP...);
+- `wallpapers/gifs/` — GIFs animados;
+- `wallpapers/videos/` — vídeos em loop (`.mp4` ou `.webm`, até 30 segundos).
+
+As pastas ficam versionadas mesmo vazias (cada uma tem um `.gitkeep`). Para pegar o link direto de um arquivo no GitHub:
+
+1. Abra o arquivo dentro de `wallpapers/` no GitHub.
+2. Clique em **Raw** (ou **Baixar** / ícone de copiar o link bruto).
+3. Copie a URL direta, que fica no domínio `githubusercontent.com` (normalmente `https://raw.githubusercontent.com/...`).
+4. No Trivo, abra **Configurações > Aparência > Neutron Nova > Plano de fundo**:
+   - para imagens e GIFs, escolha **Imagem / GIF**, cole o link e clique em **Aplicar**;
+   - para vídeos, escolha **Vídeo em loop**, cole o link `.mp4`/`.webm` e clique em **Aplicar**.
+
+A CSP do mod já libera `https://githubusercontent.com` e `https://raw.githubusercontent.com` para imagens e mídia, então os links crus do GitHub funcionam direto no plano de fundo.
 
 ## Menu nas Configurações
 
 Em **Configurações**, logo depois da caixa "Tema", aparece a caixa **Neutron Nova** (e o cartão "Neutron Nova" dentro do seletor de temas). Ela copia a aparência da caixa do próprio app e usa as cores dele. Tudo vale na hora e fica salvo:
 
 - **Tema Neutron Nova** e **Animações:** as duas chaves.
-- **Imagem de fundo:** link `https://` direto da imagem. Se a imagem vier de um domínio novo, a página recarrega uma vez (a política de segurança do app só muda no carregamento); trocar por outra imagem do mesmo domínio ou remover a imagem não recarrega.
-- **Escurecimento da imagem:** de 0 a 80%.
+- **Plano de fundo:** três modos em cartões (o selecionado ganha a borda de destaque):
+  - **Cor sólida:** usa a cor `fundo` do preset ativo, permitindo temas totalmente sólidos (ex.: preto puro `#000000`);
+  - **Imagem / GIF:** link `https://` direto da imagem (inclusive `.gif` animado). Se a imagem vier de um domínio novo, a página recarrega uma vez (a política de segurança do app só muda no carregamento); trocar por outra imagem do mesmo domínio ou remover a imagem não recarrega;
+  - **Vídeo em loop:** link `https://` de um `.mp4`/`.webm` ou um arquivo local (até 25 MB), tocado em loop, mudo e em tela cheia atrás da interface. O vídeo deve ter **até 30 segundos**: durações maiores são recusadas e a configuração é limpa. O player espera o domínio novo entrar na CSP e recarrega a página uma vez quando necessário.
+- **Escurecimento da imagem:** de 0 a 80% (também escurece o vídeo de fundo).
 - **Cor de destaque:** botões, seleção e linhas. **Restaurar** volta ao roxo.
+
+Os cartões personalizados (incluindo os 5 presets embutidos) aparecem na seção **Tema Custom**, logo abaixo de **Tema** e antes da caixa **Neutron Nova**. A grade nativa (Automático, Escuro, Claro, Brasa) não é alterada, e o cartão aplicado no momento recebe o selo **Ativo**.
+
+### Editor de temas
+
+A aba **Editar temas** (dentro de Aparência) abre o editor da Neutron Nova: escolha de preset, **Cor de fundo**, cores principal/destaque/texto dos temas escuro e claro, desfoque, opacidade e o rodapé para **Salvar como novo**, **Aplicar / Salvar**, **Excluir**, **Exportar JSON** e **Importar JSON**. Sem imagem ou vídeo, a cor de fundo do preset vira o fundo sólido do app. O preset ativo, o "Padrão" e os presets incluídos no mod não podem ser excluídos. Tudo é salvo em `%APPDATA%\Trivo\temas\`.
 
 O que o menu manda para o programa é filtrado: só chaves conhecidas, link só `https://`, escurecimento entre 0 e 80% e cor no formato `#rrggbb`. Qualquer outra coisa é ignorada.
 

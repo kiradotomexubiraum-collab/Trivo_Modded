@@ -21,6 +21,9 @@
     @keyframes nn-vem-da-esquerda { from { opacity: 0; translate: -8px 0; } }
     @keyframes nn-vem-da-direita { from { opacity: 0; translate: 8px 0; } }
     @keyframes nn-tooltip { from { opacity: 0; scale: 0.9; } }
+    /* entrada discreta de mensagens novas no chat (aplicada uma única vez por mensagem) */
+    @keyframes nnMsgEntrar { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+    [data-nn-animado="1"] { animation: nnMsgEntrar var(--nn-medio) var(--nn-suave) backwards; }
     /* modal: só fade + subida. SEM scale: o scale é aplicado antes do transform:translate(-50%,-50%) que centraliza
        o modal e o deslocaria para o lado durante a animação. */
     @keyframes nn-modal { from { opacity: 0; translate: 0 12px; } }
