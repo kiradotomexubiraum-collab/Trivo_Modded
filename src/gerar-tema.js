@@ -21,10 +21,34 @@ function num(v, nome, min, max) {
 /** Monta o CSS a partir de um preset já lido. Lança erro com o nome do campo ruim.
  * Validação: links apenas https://, cores #rrggbb, números dentro dos limites
  */
+const PADRAO_PRESET = {
+  fundo: { url: "", escurecimento: 0.4, desfoque_paineis: 10 },
+  escuro: {
+    fundo: "#0c0818", principal: "#603ecf", destaque: "#b49cff", texto: "#f1ecff", texto_secundario: "#cbbff2", texto_discreto: "#a99bd8",
+    opacidade_fundo: 0.38, opacidade_painel: 0.48, opacidade_painel_alto: 0.62,
+  },
+  claro: {
+    fundo: "#f4f7fa", principal: "#5b3fc4", destaque: "#6a4fd6", texto: "#17202b", texto_secundario: "#536171", texto_discreto: "#5b6979",
+    veu: 0.35, opacidade_fundo: 0.55, opacidade_painel: 0.55, opacidade_painel_alto: 0.72,
+  },
+};
+
 function montarCss(preset) {
+  // Presets salvos pelo menu podem ter só as cores: completa com os padrões.
+  preset = preset || {};
+  const entrada = {
+    fundo: preset.fundo && typeof preset.fundo === "object" ? preset.fundo : {},
+    escuro: preset.escuro && typeof preset.escuro === "object" ? preset.escuro : {},
+    claro: preset.claro && typeof preset.claro === "object" ? preset.claro : {},
+  };
+  preset = {
+    fundo: { ...PADRAO_PRESET.fundo, ...entrada.fundo },
+    escuro: { ...PADRAO_PRESET.escuro, ...entrada.escuro },
+    claro: { ...PADRAO_PRESET.claro, ...entrada.claro },
+  };
   const e = preset.escuro, c = preset.claro, f = preset.fundo;
   // Validação de segurança nos campos do preset
-  if (typeof f.url !== "string" || !/^https:\/\//.test(f.url)) throw new Error('"fundo.url" deve ser https://...');
+  if (typeof f.url !== "string" || (f.url !== "" && !/^https:\/\//.test(f.url))) throw new Error('"fundo.url" deve ser https://... (ou vazio)');
   if (typeof f.escurecimento !== "number" || !(f.escurecimento >= 0 && f.escurecimento <= 1)) throw new Error('"fundo.escurecimento" entre 0 e 1');
   if (typeof f.desfoque_paineis !== "number" || !(f.desfoque_paineis >= 0 && f.desfoque_paineis <= 40)) throw new Error('"fundo.desfoque_paineis" entre 0 e 40');
   const esc = num(f.escurecimento, "fundo.escurecimento", 0, 1);
@@ -53,7 +77,7 @@ function montarCss(preset) {
   return `/* ${MARCA} a partir de neutron-nova.preset.json. Não edite este arquivo: edite o preset. */
 @import url("https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&display=swap");
 
-:root { --fundo-imagem: url("${url}"); }
+:root { --fundo-imagem: ${url ? `url("${url}")` : "none"}; }
 
 html:not([data-tema="claro"]) {
   --background: ${rgba(fundoEscuro, num(e.opacidade_fundo, "escuro.opacidade_fundo", 0, 1))} !important;
@@ -63,11 +87,30 @@ html:not([data-tema="claro"]) {
   --foreground: ${textoEscuro} !important;
   --muted: ${textoSecundarioEscuro} !important;
   --soft: ${textoSecundarioEscuro} !important;
-  --dim: ${textoDiscretoEscuro} !important;
+  --dim: ${textoSecundarioEscuro} !important;
+  --text-muted: ${textoSecundarioEscuro} !important;
+  --header-secondary: ${textoSecundarioEscuro} !important;
+  --channels-default: ${textoSecundarioEscuro} !important;
+  --channel-icon: ${textoSecundarioEscuro} !important;
+  --nn-principal: ${principalEscuro} !important;
+  --nn-texto: ${textoEscuro} !important;
+  --nn-texto-secundario: ${textoSecundarioEscuro} !important;
+  --interactive-normal: ${textoSecundarioEscuro} !important;
+  --interactive-hover: ${textoEscuro} !important;
+  --interactive-active: ${principalEscuro} !important;
+  --interactive-muted: ${textoSecundarioEscuro} !important;
+  --icon-primary: ${textoEscuro} !important;
+  --icon-secondary: ${textoSecundarioEscuro} !important;
+  --icon-tertiary: ${textoSecundarioEscuro} !important;
+  --icon-muted: ${textoSecundarioEscuro} !important;
+  --text-primary: ${textoEscuro} !important;
+  --text-secondary: ${textoSecundarioEscuro} !important;
+  --text-tertiary: ${textoSecundarioEscuro} !important;
+  --header-primary: ${textoEscuro} !important;
   --blue: ${principalEscuro} !important;
   --blue-light: ${destaqueEscuro} !important;
   --focus-ring: ${destaqueEscuro} !important;
-  --text-on-accent: #120a28 !important;
+  --text-on-accent: #fff !important;
 }
 html:not([data-tema="claro"]) body {
   background-color: ${fundoEscuro} !important;
@@ -83,7 +126,26 @@ html[data-tema="claro"] {
   --focus-ring: ${destaqueClaro} !important;
   --foreground: ${textoClaro} !important;
   --muted: ${textoSecundarioClaro} !important;
-  --dim: ${textoDiscretoClaro} !important;
+  --dim: ${textoSecundarioClaro} !important;
+  --text-muted: ${textoSecundarioClaro} !important;
+  --header-secondary: ${textoSecundarioClaro} !important;
+  --channels-default: ${textoSecundarioClaro} !important;
+  --channel-icon: ${textoSecundarioClaro} !important;
+  --nn-principal: ${principalClaro} !important;
+  --nn-texto: ${textoClaro} !important;
+  --nn-texto-secundario: ${textoSecundarioClaro} !important;
+  --interactive-normal: ${textoSecundarioClaro} !important;
+  --interactive-hover: ${textoClaro} !important;
+  --interactive-active: ${principalClaro} !important;
+  --interactive-muted: ${textoSecundarioClaro} !important;
+  --icon-primary: ${textoClaro} !important;
+  --icon-secondary: ${textoSecundarioClaro} !important;
+  --icon-tertiary: ${textoSecundarioClaro} !important;
+  --icon-muted: ${textoSecundarioClaro} !important;
+  --text-primary: ${textoClaro} !important;
+  --text-secondary: ${textoSecundarioClaro} !important;
+  --text-tertiary: ${textoSecundarioClaro} !important;
+  --header-primary: ${textoClaro} !important;
 }
 html[data-tema="claro"] body {
   background-image: linear-gradient(rgba(255, 255, 255, ${veu}), rgba(255, 255, 255, ${veu})), var(--fundo-imagem) !important;
@@ -103,17 +165,49 @@ body, button, input, textarea, select { font-family: 'Quicksand', sans-serif !im
 
 html:not([data-tema="claro"]) [role="menu"], html:not([data-tema="claro"]) [role="listbox"],
 html:not([data-tema="claro"]) [role="dialog"], html:not([data-tema="claro"]) [data-radix-popper-content-wrapper] > * {
-  background-color: #1a1233 !important;
+  background-color: color-mix(in srgb, ${fundoEscuro} 88%, white) !important;
   color: ${textoEscuro} !important;
 }
 html[data-tema="claro"] [role="menu"], html[data-tema="claro"] [role="listbox"],
 html[data-tema="claro"] [role="dialog"], html[data-tema="claro"] [data-radix-popper-content-wrapper] > * {
-  background-color: #ffffff !important;
+  background-color: color-mix(in srgb, ${fundoClaro} 94%, black) !important;
   color: ${textoClaro} !important;
 }
 [role="menuitem"]:hover, [role="option"]:hover,
 [role="menuitem"][data-highlighted], [role="option"][data-highlighted] {
   background-color: rgba(${parseInt(principalEscuro.slice(1, 3), 16)}, ${parseInt(principalEscuro.slice(3, 5), 16)}, ${parseInt(principalEscuro.slice(5, 7), 16)}, 0.22) !important;
+}
+html:not([data-tema="claro"]) h2, html:not([data-tema="claro"]) h3,
+html:not([data-tema="claro"]) [class*="category"], html:not([data-tema="claro"]) [class*="sectionTitle"],
+html:not([data-tema="claro"]) [class*="header"] {
+  color: ${textoSecundarioEscuro} !important;
+}
+html[data-tema="claro"] h2, html[data-tema="claro"] h3,
+html[data-tema="claro"] [class*="category"], html[data-tema="claro"] [class*="sectionTitle"],
+html[data-tema="claro"] [class*="header"] {
+  color: ${textoSecundarioClaro} !important;
+}
+/* Controles de áudio do rodapé do usuário: sempre visíveis. */
+[data-nn-audio], [aria-label*="microfone" i], [aria-label*="microphone" i], [aria-label*="udio" i],
+[aria-label*="ilenciar" i], [aria-label*="nsurdecer" i], [title*="icrofone" i], [title*="udio" i],
+[title*="ilenciar" i], [title*="nsurdecer" i] {
+  opacity: 1 !important;
+  visibility: visible !important;
+  translate: none !important;
+  scale: 1 !important;
+  pointer-events: auto !important;
+  color: var(--nn-texto-secundario) !important;
+}
+[data-nn-audio] svg, [aria-label*="microfone" i] svg, [aria-label*="microphone" i] svg, [aria-label*="udio" i] svg,
+[aria-label*="ilenciar" i] svg, [aria-label*="nsurdecer" i] svg, [title*="icrofone" i] svg, [title*="udio" i] svg,
+[title*="ilenciar" i] svg, [title*="nsurdecer" i] svg {
+  opacity: 1 !important;
+  visibility: visible !important;
+  color: inherit !important;
+}
+[data-nn-audio][aria-pressed="true"], [data-nn-audio][aria-checked="true"], [data-nn-audio][data-state="on"],
+[data-nn-audio][data-mutado="true"] {
+  color: #ff6b6b !important;
 }
 
 `;

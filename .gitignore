@@ -6,3 +6,9 @@ node_modules/
 *.bak
 .DS_Store
 Thumbs.db
+# builds locais
+dist/
+*.exe
+# scripts temporários
+*.tmp.js
+fix_*.js

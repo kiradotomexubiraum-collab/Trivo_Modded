@@ -244,7 +244,15 @@ function registrarFusivel(perfil, antes) {
   fs.writeFileSync(arquivoEstado(perfil), JSON.stringify({ ...atual, integridade: antes }, null, 2), "utf8");
 }
 function fundoValido(u) {
-  try { return new URL(u).protocol === "https:"; } catch { return false; }
+  if (typeof u !== "string" || !u) return false;
+  if (/^data:image\//i.test(u)) return true;
+  try {
+    const url = new URL(u);
+    if (url.protocol === "https:") return true;
+    if (url.protocol === "neutron:") return url.hostname === "midia";
+    if (url.protocol === "file:") return true; // imagem/GIF local copiado para temas/midia
+  } catch { }
+  return false;
 }
 function dicaDeErro(e) {
   if (["EPERM", "EBUSY", "EACCES"].includes(e.code)) return " (arquivo em uso ou sem permissão: feche o Trivo por completo; se ele estiver em Program Files, rode como administrador)";

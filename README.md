@@ -4,6 +4,17 @@ Mod de personalização completa para o **Trivo Desktop** (Windows): temas e cor
 
 > Projeto de fãs, sem ligação oficial com o Trivo. Ele **não distribui código do Trivo**: só edita, em pontos fixos, a cópia que já está no seu computador.
 
+## Novidades da v1.2.0
+
+- **Escolher do PC:** selecione imagens, GIFs e vídeos em loop diretamente do computador, sem precisar hospedar o arquivo antes.
+- **Presets inteligentes:** cada preset salva e alterna automaticamente o plano de fundo (imagem, GIF ou vídeo), o escurecimento, o desfoque, a opacidade e a cor de destaque junto com o tema.
+- **Sincronização em tempo real:** as cores e o plano de fundo ficam sincronizados entre **Tema Custom** e **Editar temas**.
+- **Abas superiores reorganizáveis:** arraste e solte as abas como num navegador; a ordem escolhida fica salva.
+- **Configurações em tela cheia ou janela flutuante:** escolha entre a janela flutuante centralizada e o modo que ocupa a tela inteira.
+- **Push-to-Talk global no Windows:** use **Apertar para falar** com a coluna **VALE SEMPRE** em Atalhos.
+- **Mensagens longas:** textos acima de 2.000 caracteres são enviados automaticamente como anexo `mensagem.txt`.
+- **Modo econômico automático:** em segundo plano (minimizado ou sem foco), o mod pausa o vídeo de fundo e reduz `backdrop-filter` para economizar recursos.
+
 ## Usar
 
 1. Baixe `TrivoNeutronNova.exe` em **Releases** e dê dois cliques (de qualquer pasta). O Windows pode avisar que o programa é de editor desconhecido: o `.exe` não é assinado, e o `SHA256.txt` da release serve para conferir o arquivo.

@@ -6,6 +6,7 @@ const nn_path = require("node:path");
 const nn_os = require("node:os");
 const nn_cp = require("node:child_process");
 const nn_electron = require("electron");
+const NEUTRON_PADRAO = { configTelaCheia: false, destaque: "" };
 const NEUTRON = {
     _cache: null,
     _quando: 0,
@@ -18,21 +19,26 @@ const NEUTRON = {
     config() {
         if (this._cache && Date.now() - this._quando < 1000)
             return this._cache;
-        let cfg = { existe: false, ativo: false, fundo: "", video: "", tipoFundo: "imagem", animacoes: true, escurecer: 0.4, cor: "", blur: 10, opacidade: 0.48, presetAtivo: "neutron-nova" };
+        let cfg = { existe: false, ativo: false, fundo: "", video: "", tipoFundo: "imagem", animacoes: true, escurecer: 0.4, cor: "", blur: 10, opacidade: 0.48, presetAtivo: "neutron-nova", pttGlobalTecla: "", ...NEUTRON_PADRAO };
         try {
             const lida = JSON.parse(nn_fs.readFileSync(this.arquivo("neutron-nova.json"), "utf8"));
+            const videoLido = neutronVideo(lida.video);
             cfg = {
                 existe: true,
                 ativo: lida.ativo === true,
-                fundo: typeof lida.fundo === "string" ? lida.fundo : "",
-                video: neutronVideo(lida.video),
+                // vídeo e imagem são exclusivos: o vídeo vence se os dois estiverem salvos
+                fundo: videoLido ? "" : (typeof lida.fundo === "string" ? lida.fundo : ""),
+                video: videoLido,
                 tipoFundo: lida.tipoFundo === "video" ? "video" : "imagem",
                 animacoes: lida.animacoes !== false,
                 escurecer: neutronEscurecer(lida.escurecer),
                 cor: neutronCor(lida.cor),
+                destaque: neutronCor(lida.destaque) || neutronCor(lida.cor),
                 blur: typeof lida.blur === "number" ? lida.blur : 10,
                 opacidade: typeof lida.opacidade === "number" ? lida.opacidade : 0.48,
                 presetAtivo: typeof lida.presetAtivo === "string" ? lida.presetAtivo : "neutron-nova",
+                pttGlobalTecla: typeof lida.pttGlobalTecla === "string" ? lida.pttGlobalTecla : "",
+                configTelaCheia: lida.configTelaCheia === true,
             };
         }
         catch { /* sem arquivo: tema não instalado */ }
@@ -65,11 +71,8 @@ const NEUTRON = {
             r.animacoes = bruto.animacoes;
         if (typeof bruto.fundo === "string") {
             const f = bruto.fundo.trim();
-            try {
-                if (f === "" || (f.length <= 2000 && new URL(f).protocol === "https:"))
-                    r.fundo = f;
-            }
-            catch { /* link inválido: ignora */ }
+            if (f === "" || (f.length <= 2000 && neutronFundoValido(f)))
+                r.fundo = f;
         }
         if (typeof bruto.video === "string") {
             const v = neutronVideo(bruto.video);
@@ -82,21 +85,35 @@ const NEUTRON = {
             r.escurecer = Math.round(bruto.escurecer * 100) / 100;
         if (typeof bruto.cor === "string" && (bruto.cor === "" || /^#[0-9a-f]{6}$/i.test(bruto.cor)))
             r.cor = bruto.cor.toLowerCase();
+        if (typeof bruto.destaque === "string" && (bruto.destaque === "" || /^#[0-9a-f]{6}$/i.test(bruto.destaque)))
+            r.destaque = bruto.destaque.toLowerCase();
         if (typeof bruto.blur === "number" && bruto.blur >= 0 && bruto.blur <= 24)
             r.blur = Math.round(bruto.blur);
         if (typeof bruto.opacidade === "number" && bruto.opacidade >= 0.1 && bruto.opacidade <= 0.95)
             r.opacidade = Math.round(bruto.opacidade * 100) / 100;
         if (typeof bruto.presetAtivo === "string" && (/^[a-zA-Z0-9_-]{1,40}$/.test(bruto.presetAtivo) || neutronPresetEmbutido(bruto.presetAtivo)))
             r.presetAtivo = bruto.presetAtivo;
+        if (typeof bruto.pttGlobalTecla === "string" && /^[A-Za-z0-9_]{0,30}$/.test(bruto.pttGlobalTecla))
+            r.pttGlobalTecla = bruto.pttGlobalTecla;
+        if (typeof bruto.configTelaCheia === "boolean")
+            r.configTelaCheia = bruto.configTelaCheia;
+        // imagem/GIF e vídeo nunca valem juntos: o último aplicado vence.
+        if (r.fundo)
+            r.video = "";
+        else if (r.video)
+            r.fundo = "";
         return r;
     },
     cfgPagina() {
         const c = this.config();
-        return { ativo: c.ativo, animacoes: c.animacoes, fundo: c.fundo, video: c.video, tipoFundo: c.tipoFundo, escurecer: c.escurecer, cor: c.cor, blur: c.blur, opacidade: c.opacidade, presetAtivo: c.presetAtivo };
+        return { ativo: c.ativo, animacoes: c.animacoes, fundo: c.fundo, video: c.video, tipoFundo: c.tipoFundo, escurecer: c.escurecer, cor: c.cor, destaque: c.destaque, blur: c.blur, opacidade: c.opacidade, presetAtivo: c.presetAtivo, pttGlobalTecla: c.pttGlobalTecla, configTelaCheia: c.configTelaCheia };
     },
-    fundoSeguro() {
+    fundoSeguro(cfg) {
+        const fundo = cfg && typeof cfg.fundo === "string" ? cfg.fundo : this.config().fundo;
+        if (neutronMidiaUrl(fundo))
+            return new URL(fundo);
         try {
-            const url = new URL(this.config().fundo);
+            const url = new URL(fundo);
             return url.protocol === "https:" ? url : null;
         }
         catch {
@@ -125,24 +142,62 @@ const NEUTRON = {
         if (!base)
             return "";
         const cfg = this.config();
-        const url = this.fundoSeguro();
-        const partes = [base.split("{{FUNDO_IMAGEM}}").join(url ? ', url("' + url.href + '")' : "")];
+        // Imagem/GIF local vira data: URL (funciona sem protocolo customizado e sem file://).
+        const fundoCss = this.fundoCss(cfg);
+        const partes = [base.split("{{FUNDO_IMAGEM}}").join("")];
         // O preset vem antes da imagem: a cor sólida só entra quando não há imagem nem vídeo,
         // e a imagem escolhida é reaplicada depois para nunca ser coberta pelo fundo do preset.
         partes.push(this.cssPreset());
-        if (url) {
+        if (fundoCss) {
             const escuro = typeof cfg.escurecer === "number" ? cfg.escurecer : 0.4;
-            partes.push(':root { --fundo-imagem: url("' + url.href + '") !important; }');
-            partes.push('html:not([data-tema="claro"]) body { background-image: linear-gradient(rgba(0, 0, 0, var(--nn-escurecer, ' + escuro + ')), rgba(0, 0, 0, var(--nn-escurecer, ' + escuro + '))), url("' + url.href + '") !important; }');
-            partes.push('html[data-tema="claro"] body { background-image: linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)), url("' + url.href + '") !important; }');
+            // Uma variável só guarda a imagem (evita repetir um data: URL gigante no CSS).
+            partes.push(':root { --nn-fundo-imagem: url("' + fundoCss + '") !important; --fundo-imagem: var(--nn-fundo-imagem) !important; }');
+            partes.push('html:not([data-tema="claro"]), html:not([data-tema="claro"]) body { background-image: linear-gradient(rgba(0, 0, 0, var(--nn-escurecer, ' + escuro + ')), rgba(0, 0, 0, var(--nn-escurecer, ' + escuro + '))), var(--nn-fundo-imagem) !important; }');
+            partes.push('html[data-tema="claro"], html[data-tema="claro"] body { background-image: linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)), var(--nn-fundo-imagem) !important; }');
         }
         partes.push(this.cssPersonalizado(cfg));
         return partes.filter(Boolean).join("\n");
     },
+    fundoCss(cfg) {
+        const f = cfg && typeof cfg.fundo === "string" ? cfg.fundo : this.config().fundo;
+        if (!f)
+            return "";
+        if (neutronMidiaUrl(f)) {
+            const nome = f.replace(/^neutron:\/\/midia\//i, "");
+            return this.lerMidiaComoData("midia/" + nome);
+        }
+        if (/^data:image\//i.test(f))
+            return f;
+        try {
+            const u = new URL(f);
+            return u.protocol === "https:" ? u.href : "";
+        }
+        catch {
+            return "";
+        }
+    },
+    lerMidiaComoData(relativo) {
+        try {
+            const arquivo = this.arquivo(relativo);
+            const st = nn_fs.statSync(arquivo);
+            this._midia = this._midia || new Map();
+            const chave = relativo + ":" + st.mtimeMs + ":" + st.size;
+            if (this._midia.has(chave))
+                return this._midia.get(chave);
+            const tipo = neutronMime(arquivo);
+            const valor = "data:" + tipo + ";base64," + nn_fs.readFileSync(arquivo).toString("base64");
+            this._midia.set(chave, valor);
+            return valor;
+        }
+        catch {
+            return "";
+        }
+    },
     cssPersonalizado(cfg) {
         const partes = [":root{--nn-escurecer:" + cfg.escurecer + "}"];
-        if (cfg.cor) {
-            const n = parseInt(cfg.cor.slice(1), 16);
+        const corAtiva = cfg.cor || cfg.destaque;
+        if (corAtiva) {
+            const n = parseInt(corAtiva.slice(1), 16);
             const cor = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
             const claro = cor.map((c) => Math.round(c + (255 - c) * 0.5));
             const rgb = (v) => v.join(", ");
@@ -153,12 +208,105 @@ const NEUTRON = {
         }
         if (typeof cfg.blur === "number")
             partes.push('[class*="_sidebarColumn"], aside[class*="_painel"] { backdrop-filter: blur(' + cfg.blur + 'px) !important; }');
-        if (typeof cfg.opacidade === "number")
-            partes.push('html:not([data-tema="claro"]) { --surface-sidebar: rgba(20, 13, 40, ' + cfg.opacidade + ') !important; }');
-        if (cfg.video) {
-            partes.push('html.nn-com-video { --background: transparent !important; }');
-            partes.push('html.nn-com-video body, html.nn-com-video #root, html.nn-com-video #app, html.nn-com-video [data-reactroot] { background: transparent !important; background-image: none !important; }');
+        if (typeof cfg.opacidade === "number") {
+            const alfa = Math.round(cfg.opacidade * 100);
+            partes.push('html:not([data-tema="claro"]) { --surface-sidebar: color-mix(in srgb, var(--nn-fundo-base, #0c0818) ' + alfa + '%, transparent) !important; }');
+            partes.push('html[data-tema="claro"] { --surface-sidebar: color-mix(in srgb, var(--nn-fundo-base, #f4f7fa) ' + alfa + '%, transparent) !important; }');
         }
+        const alfaPainel = typeof cfg.opacidade === "number" ? Math.round(cfg.opacidade * 100) : 48;
+        const temWallpaper = !!(cfg.fundo || cfg.video);
+        const paineis = ['#root > div', '#root > div > div', 'main',
+            '[class*="_layout"]', '[class*="_app"]', '[class*="_conteudo"]', '[class*="_content"]', '[class*="_chat"]', '[class*="_main"]', '[class*="_area"]',
+            '[class*="_call"]', '[class*="_voz"]', '[class*="_voice"]', '[class*="_palco"]', '[class*="_stage"]',
+            '[class*="_channel"]', '[class*="_channels"]', '[class*="_canais"]', '[class*="_member"]', '[class*="_members"]', '[class*="_membros"]',
+            '[class*="_sidebar"]', '[class*="_sidebarColumn"]', '[class*="_painel"]', '[class*="_panel"]', 'aside', 'nav'];
+        const palcoCall = ['[class*="_call"]', '[class*="_voz"]', '[class*="_voice"]', '[class*="_palco"]', '[class*="_stage"]'];
+        const cartoesCall = ['[class*="_call"] [class*="_card"]', '[class*="_call"] [class*="_participant"]', '[class*="_call"] [class*="_user"]',
+            '[class*="_voz"] [class*="_card"]', '[class*="_voz"] [class*="_participant"]', '[class*="_voice"] [class*="_card"]',
+            '[class*="_voice"] [class*="_participant"]', '[class*="_palco"] [class*="_card"]', '[class*="_stage"] [class*="_card"]'];
+        partes.push('html, body { background-size: cover !important; background-position: center !important; background-attachment: fixed !important; }');
+        partes.push(':root { --nn-opacidade: ' + alfaPainel + '%; --nn-painel-alpha: ' + alfaPainel + '%; --nn-superficie: color-mix(in srgb, var(--nn-fundo-base, #0c0818) var(--nn-opacidade), transparent); --nn-superficie-alta: color-mix(in srgb, var(--nn-fundo-base, #0c0818) 88%, #ffffff 12%); }');
+        partes.push(palcoCall.join(", ") + ' { background-color: var(--nn-fundo-base, #0c0818) !important; }');
+        partes.push(cartoesCall.join(", ") + ' { background-color: var(--nn-superficie-alta) !important; }');
+        // A barra de canais pinta o botão inteiro (selecionado). Os filhos internos
+        // (ícone, nome, caixa do item) não devem ter fundo/sombra próprios.
+        const canaisItens = ':is(' + ['[class*="_channel"] a', '[class*="_channel"] button', '[class*="_channel"] [role="button"]',
+            '[class*="_channels"] a', '[class*="_channels"] button', '[class*="_channels"] [role="button"]',
+            '[class*="_canais"] a', '[class*="_canais"] button', '[class*="_canais"] [role="button"]',
+            '[class*="_channelItem"] a', '[class*="_channelItem"] button',
+            '[class*="_voice"] a', '[class*="_voice"] button', '[class*="_voz"] a', '[class*="_voz"] button'].join(", ") + ')';
+        partes.push(canaisItens + ' > div, ' + canaisItens + ' > span, ' + canaisItens + ' > div > div, ' + canaisItens + ' > div > span { background: transparent !important; box-shadow: none !important; }');
+        // Qualquer nível interno do item de canal (o destaque fica só no botão externo).
+        partes.push('nav button *, aside button *, [role="listitem"] button *, [role="listitem"] a * { background: transparent !important; background-color: transparent !important; }');
+        // No Trivo as linhas de canal também são <div>s clicáveis: limpa todos os descendentes.
+        const linhasCanal = ':is(' + ['nav [class*="_channel_"]', 'aside [class*="_channel_"]', 'nav [class*="channelItem"]', 'aside [class*="channelItem"]',
+            'nav [class*="_canal"]', 'aside [class*="_canal"]', 'nav [role="listitem"]', 'aside [role="listitem"]'].join(", ") + ')';
+        partes.push(linhasCanal + ' * { background: transparent !important; background-color: transparent !important; }');
+        // Categorias e listas internas da sidebar: sem retângulos escuros sobrepostos.
+        const caixasCanal = ':is(nav, aside) :is(' + ['[class*="_category"]', '[class*="_categoria"]', '[class*="_channelList"]', '[class*="_listaDeCanais"]',
+            '[class*="_channelContainer"]', '[class*="_section"]', '[class*="_Section"]', '[role="list"]'].join(", ") + ')';
+        partes.push(caixasCanal + ', ' + caixasCanal + ' > div, ' + caixasCanal + ' > span { background: transparent !important; background-color: transparent !important; box-shadow: none !important; }');
+        // Barra lateral de canais: mesma transparência do chat/lista de membros (o wallpaper aparece atrás).
+        const barraCanais = ':is([class*="_sidebar"], [class*="_sidebarColumn"], [class*="_channels"], [class*="_canais"], [class*="_channelList"], [class*="_listaDeCanais"], aside, nav)';
+        partes.push('html.nn-com-midia ' + barraCanais + ' { background-color: color-mix(in srgb, var(--nn-fundo-base, #0c0818) var(--nn-opacidade), transparent) !important; }');
+        partes.push('html.nn-com-midia ' + barraCanais + ' :is([class*="_category"], [class*="_categoria"], [class*="_channelList"], [class*="_listaDeCanais"], [class*="_channelContainer"], [class*="_section"], [class*="_Section"], [role="list"]) { background-color: transparent !important; box-shadow: none !important; }');
+        // Configurações: só o painel interno do conteúdo fica opaco e limpo. Nada de pintar
+        // contêineres genéricos/raiz (isso tampava o wallpaper atrás da interface).
+        partes.push('html body :is(.Jt8rra_corpoDaSecao, #ajustes-modal-titulo) { background-color: var(--nn-fundo, #0c0818) !important; }');
+        partes.push('html.nn-com-midia #nn-imagem-fundo, html.nn-com-video #nn-video-fundo { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: -1 !important; }');
+        // Layout do modal de Configurações: janela flutuante por padrão ou tela cheia quando configurado.
+        const modalAjustes = ':is([role="dialog"], [class*="_modal"], [class*="_dialog"]):has(.Jt8rra_ajustesNavegacao):not([aria-hidden="true"])';
+        const layoutAjustes = cfg.configTelaCheia
+            ? 'position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border-radius: 0 !important;'
+            : 'position: fixed !important; inset: 0 !important; width: calc(100vw - 32px) !important; max-width: 960px !important; height: 85vh !important; max-height: 85vh !important; margin: auto !important; border-radius: 16px !important; overflow: hidden !important;';
+        partes.push('html body ' + modalAjustes + ' { ' + layoutAjustes + ' }');
+        // Títulos das abas (Impulsos, Central da Família...): nenhum retângulo escuro atrás das letras,
+        // nem no contêiner do título nem em qualquer filho da faixa de cabeçalho.
+        const faixaTituloAjustes = modalAjustes + ' :is(header, [class*="header" i], [class*="cabecalho" i], [class*="topo" i], [class*="title" i], #ajustes-modal-titulo)';
+        partes.push('html body ' + faixaTituloAjustes + ', html body ' + faixaTituloAjustes + ' :is(div, h1, h2, h3, h4, span, p) { background: transparent !important; background-color: transparent !important; }');
+        // Controles de áudio do rodapé do usuário (microfone, fone e engrenagem): sempre visíveis
+        // (as animações escondem no hover) e com o mesmo estilo/cor do tema.
+        const botoesAudio = ':is(' + ['[data-nn-audio]', '[aria-label*="microfone" i]', '[aria-label*="microphone" i]', '[aria-label*="udio" i]',
+            '[aria-label*="ilenciar" i]', '[aria-label*="nsurdecer" i]', '[title*="icrofone" i]', '[title*="udio" i]',
+            '[title*="ilenciar" i]', '[title*="nsurdecer" i]'].join(", ") + ')';
+        // Os dois botões imediatamente antes da engrenagem de Configurações (mic e fone).
+        const antesConfig = ':is(button:has(+ button[aria-label*="onfigura" i]), button:has(+ button[title*="onfigura" i]))';
+        const engrenagemRodape = ':is([data-nn-painel-usuario], [class*="_userPanel"], [class*="_userArea"], [class*="_accountPanel"], [class*="_painelUsuario"]) :is([aria-label*="onfigura" i], [title*="onfigura" i])';
+        const botoesRodape = ':is(' + [botoesAudio, antesConfig, engrenagemRodape].join(", ") + ')';
+        partes.push(botoesRodape + ' { opacity: 1 !important; visibility: visible !important; translate: none !important; scale: 1 !important; pointer-events: auto !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; flex: 0 0 32px !important; width: 32px !important; min-width: 32px !important; max-width: 32px !important; height: 32px !important; box-sizing: border-box !important; padding: 0 !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; box-shadow: none !important; color: var(--nn-principal, #603ecf) !important; }');
+        partes.push(botoesRodape + '::before, ' + botoesRodape + '::after, ' + botoesRodape + ' > :is(span, div) { background: transparent !important; background-color: transparent !important; box-shadow: none !important; border-radius: inherit !important; }');
+        partes.push(botoesRodape + ' svg { width: 18px !important; height: 18px !important; opacity: 1 !important; visibility: visible !important; color: inherit !important; stroke: currentColor !important; background: transparent !important; border-radius: 0 !important; }');
+        partes.push(botoesRodape + ':hover { color: var(--nn-destaque, #b49cff) !important; background: color-mix(in srgb, var(--nn-principal, #603ecf) 18%, transparent) !important; }');
+        partes.push(botoesRodape + '[aria-pressed="true"], ' + botoesRodape + '[aria-checked="true"], ' + botoesRodape + '[data-state="on"], ' + botoesRodape + '[data-mutado="true"] { color: #ef4444 !important; }');
+        // Barra de controles da call: ícones do mesmo tamanho, botões simétricos e transição suave.
+        const barraControlesCall = ':is([class*="_controls"], [class*="_controlBar"], [class*="_callControls"], [class*="_barraDeControles"])';
+        const botaoFoneCall = ':is([aria-label*="ensurdec" i], [title*="ensurdec" i], [aria-label*="deafen" i], [title*="deafen" i], [aria-label*="fone" i], [title*="fone" i])';
+        partes.push(barraControlesCall + ' button { transition: background-color 0.18s ease, transform 0.18s ease, width 0.18s ease, opacity 0.18s ease !important; border-radius: 999px !important; overflow: visible !important; background-clip: padding-box !important; }');
+        partes.push(barraControlesCall + ' button svg { width: 18px !important; height: 18px !important; min-width: 18px !important; min-height: 18px !important; }');
+        partes.push(barraControlesCall + ' ' + botaoFoneCall + ', ' + barraControlesCall + ' ' + botaoFoneCall + '::before, ' + barraControlesCall + ' ' + botaoFoneCall + '::after { background: transparent !important; background-color: transparent !important; box-shadow: none !important; border-radius: 999px !important; }');
+        if (temWallpaper) {
+            const palcoExterno = palcoCall.concat(['[class*="_stream"]', '[class*="_screen"]', '[class*="_share"]', '[class*="_transmiss"]', '[class*="_player"]']);
+            const controlesCall = ['[class*="_controls"]', '[class*="_controlBar"]', '[class*="_callControls"]', '[class*="_barraDeControles"]'];
+            const comMidia = (lista) => 'html.nn-com-midia :is(' + lista.join(", ") + '), html.nn-com-video :is(' + lista.join(", ") + ')';
+            partes.push('html, body, #root, #app, [data-reactroot] { background-color: transparent !important; }');
+            partes.push(paineis.join(", ") + ' { background-color: var(--nn-superficie) !important; }');
+            // Palco externo e player da transmissão transparentes para o wallpaper aparecer.
+            partes.push(comMidia(palcoExterno) + ' { background: transparent !important; background-color: transparent !important; }');
+            // Os cartões dos participantes e a barra de controles continuam translúcidos.
+            partes.push(comMidia(cartoesCall.concat(controlesCall)) + ' { background-color: color-mix(in srgb, var(--nn-fundo-base, #0c0818) ' + Math.max(30, alfaPainel) + '%, transparent) !important; }');
+        }
+        if (cfg.video || cfg.fundo) {
+            const comMidia = 'html.nn-com-video, html.nn-com-midia';
+            partes.push(comMidia + ' { --background: transparent !important; }');
+            partes.push(comMidia + ' body, html.nn-com-video #root, html.nn-com-midia #root, html.nn-com-video #app, html.nn-com-midia #app, html.nn-com-video [data-reactroot], html.nn-com-midia [data-reactroot] { background: transparent !important; background-image: none !important; }');
+            // Legibilidade sobre wallpapers claros/escuros.
+            partes.push('html.nn-com-midia:not([data-tema="claro"]) body, html.nn-com-video:not([data-tema="claro"]) body { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88); }');
+            const barraAbas = ['[class*="_topBar"]', '[class*="_topbar"]', '[class*="_tabBar"]', '[class*="_tabbar"]', '[class*="_tabs"]', '[class*="_chatHeader"]', '[class*="_barraSuperior"]'].join(", ");
+            partes.push(barraAbas + ' { background: color-mix(in srgb, var(--nn-fundo, #0c0818) 55%, transparent) !important; backdrop-filter: blur(8px) !important; }');
+        }
+        // Em segundo plano: nada de blur/efeitos pesados nem animações decorativas.
+        partes.push('html.nn-inativo *, html.nn-inativo *::before, html.nn-inativo *::after { animation-play-state: paused !important; }');
+        partes.push('html.nn-inativo [class*="_sidebarColumn"], html.nn-inativo aside[class*="_painel"], html.nn-inativo [class*="_modal"], html.nn-inativo [class*="_dialog"] { backdrop-filter: none !important; }');
         return partes.join("\n");
     },
     cssBarra() {
@@ -171,14 +319,61 @@ const NEUTRON = {
         return "(" + neutronAnimacoesPagina.toString() + ")(" + (ligado ? "true" : "false") + ");";
     },
     scriptMenu() {
-        return "(" + neutronMenu.toString() + ")(" + JSON.stringify(this.cfgPagina()) + ");";
+        const cfg = this.cfgPagina();
+        return neutronAgendarTrabalho.toString() + ";" + neutronAtalhosPtt.toString() + ";" +
+            "(" + neutronMenu.toString() + ")(" + JSON.stringify(cfg) + ");" +
+            "neutronAtalhosPtt(" + JSON.stringify(cfg.pttGlobalTecla || "") + ");";
+    },
+    scriptInatividade() {
+        return neutronAgendarTrabalho.toString() + ";" + neutronInatividade.toString() + ";neutronInatividade();";
+    },
+    scriptPtt() {
+        return "(" + neutronPtt.toString() + ")();";
     },
     scriptVideo() {
-        return "(" + neutronVideoFundo.toString() + ")(" + JSON.stringify(this.cfgPagina()) + ");";
+        const cfg = this.cfgPagina();
+        // Vídeo local (ou neutron://midia) vai para a página como data: URL / Blob-friendly.
+        // Imagem local em file:// (dentro de temas/midia) é usada direto pelo <img> fixo.
+        const video = this.videoCss(cfg.video);
+        const fundo = this.fundoPagina(cfg);
+        return neutronVideoFundo.toString() + "\n" + neutronSincronizarFundo.toString() + "\n" +
+            "neutronSincronizarFundo(" + JSON.stringify({ ...cfg, fundo, video }) + ");";
+    },
+    fundoPagina(cfg) {
+        const f = cfg && typeof cfg.fundo === "string" ? cfg.fundo : this.config().fundo;
+        if (neutronMidiaUrl(f))
+            return this.lerMidiaComoData("midia/" + f.replace(/^neutron:\/\/midia\//i, ""));
+        // Mesmo formato do vídeo local: o arquivo salvo em temas/midia vira data: URL na página.
+        if (neutronArquivoMidia(f)) {
+            const pasta = nn_path.resolve(this.arquivo("midia"));
+            const rel = nn_path.relative(pasta, nn_path.resolve(neutronCaminhoDeFileUrl(f)));
+            if (rel && !rel.startsWith(".."))
+                return this.lerMidiaComoData("midia/" + rel.split(nn_path.sep).join("/"));
+        }
+        return f;
+    },
+    videoCss(video) {
+        if (!video)
+            return "";
+        if (/^data:/i.test(video))
+            return video;
+        if (neutronMidiaUrl(video))
+            return this.lerMidiaComoData("midia/" + video.replace(/^neutron:\/\/midia\//i, ""));
+        if (/^https:/i.test(video))
+            return video;
+        const base = nn_path.basename(video).toLowerCase();
+        if (/^fundo-custom\.(mp4|webm)$/.test(base))
+            return this.lerMidiaComoData(base);
+        return video;
     },
     scriptChatMidia() {
         return "var nnClassificarMidia = " + neutronClassificarMidia.toString() + ";" +
             "var nnMarcarMidia = " + neutronMidiaMarcar.toString() + ";" +
+            neutronAgendarTrabalho.toString() + ";" + neutronLimparCanais.toString() + ";" +
+            neutronMelhorarIconesCall.toString() + ";" +
+            neutronPintarBarraTitulo.toString() + ";" +
+            neutronLimparTitulosConfig.toString() + ";" +
+            neutronAbasArrastaveis.toString() + ";" +
             "(" + neutronChatMidia.toString() + ")();";
     },
     scriptSemLimite() {
@@ -207,8 +402,13 @@ const NEUTRON = {
                     const norm = nome.toLowerCase();
                     if (norm === "neutron-nova" || norm === "padrão" || norm === "padrao")
                         continue;
-                    const p = neutronMesclarPreset(NEUTRON_PRESET_PADRAO, JSON.parse(nn_fs.readFileSync(this.arquivo("presets/" + arq), "utf8")));
-                    lista.push({ nome, escuro: p.escuro, claro: p.claro });
+                    const lido = JSON.parse(nn_fs.readFileSync(this.arquivo("presets/" + arq), "utf8"));
+                    const p = neutronMesclarPreset(NEUTRON_PRESET_PADRAO, lido);
+                    const item = { nome, escuro: p.escuro, claro: p.claro };
+                    // O plano de fundo salvo acompanha o preset até a página.
+                    for (const k of ["fundo", "video", "escurecimento", "desfoque", "opacidade", "escurecer", "blur"])
+                        if (Object.prototype.hasOwnProperty.call(lido, k)) item[k] = lido[k];
+                    lista.push(item);
                 }
                 catch { }
             }
@@ -219,8 +419,11 @@ const NEUTRON = {
     listarPresetsEmbutidos() {
         return PRESETS_EMBUTIDOS.map((p) => ({ nome: p.nome, escuro: { ...p.escuro }, claro: { ...p.claro }, embutido: true }));
     },
+    presets() {
+        return this.listarPresetsDetalhados();
+    },
     scriptTemas() {
-        const presets = [...new Set(this.listarPresetsDetalhados().map((p) => p.nome).concat(PRESETS_EMBUTIDOS.map((p) => p.nome)))];
+        const presets = [...new Set(this.presets().map((p) => p.nome).concat(PRESETS_EMBUTIDOS.map((p) => p.nome)))];
         const embutidos = PRESETS_EMBUTIDOS.map((p) => p.nome);
         return "var criarBotaoExcluir=" + criarBotaoExcluir.toString() + ";" +
             "(" + neutronTemas.toString() + ")(" + JSON.stringify({ preset: this.presetPagina(), cfg: this.cfgPagina(), presets, embutidos, embutidosDados: this.listarPresetsEmbutidos() }) + ");";
@@ -236,7 +439,7 @@ const NEUTRON = {
     },
     cssCartao() {
         return [
-            ".nn-previa{position:relative;overflow:hidden;flex:none;background:linear-gradient(135deg,#140d28,#3b1f7a)}",
+            ".nn-previa{position:relative;overflow:hidden;flex:none;background:linear-gradient(135deg,var(--nn-fundo-base,#0c0818),var(--blue,#603ecf))}",
             ".nn-previa i{position:absolute;display:block;border-radius:4px}",
             ".nn-previa i:nth-child(1){left:10%;top:15%;width:14%;height:70%;background:#b49cff}",
             ".nn-previa i:nth-child(2){left:30%;top:15%;width:60%;height:32%;background:rgba(180,156,255,.6)}",
@@ -287,12 +490,13 @@ const NEUTRON = {
             ".nn-fundo-linha .nn-menu-campo{flex:1;min-width:0}",
             ".nn-fundo-acoes{flex:none;flex-wrap:nowrap}",
             ".nn-menu-botao.nn-primario{background:var(--blue,#603ecf);border-color:var(--blue-light,#b49cff);color:#fff}",
-            ".nn-menu-botao.nn-primario:hover{background:var(--blue-light,#b49cff);color:#1a1233}",
+            ".nn-menu-botao.nn-primario:hover{background:var(--blue-light,#b49cff);color:#111}",
             ".nn-menu-botao.nn-destrutivo{color:#ff9a9a;border-color:rgba(255,120,120,.35)}",
             ".nn-menu-botao.nn-destrutivo:hover{background:rgba(255,80,80,.12);border-color:rgba(255,120,120,.6)}",
-            ".nn-menu-select{background:rgba(20,13,40,.9) !important;border:1px solid rgba(255,255,255,.12) !important;border-radius:10px !important;color:var(--foreground,#fff) !important}",
+            ".nn-menu-select{background:color-mix(in srgb,var(--nn-fundo-base,#0c0818) 90%,transparent) !important;border:1px solid rgba(255,255,255,.12) !important;border-radius:10px !important;color:var(--foreground,#fff) !important}",
             ".nn-badge-ativo{display:inline-flex;align-items:center;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:.72em;font-weight:600;color:var(--blue-light,#b49cff);background:rgba(180,156,255,.14);border:1px solid rgba(180,156,255,.35);vertical-align:middle}",
-            '.Jt8rra_ajustesNavegacao [data-neutron-aba][aria-current="true"]{background:var(--surface-active) !important;color:var(--sobre-ativo,var(--foreground)) !important;border-radius:var(--radius-m,12px)}',
+            '.Jt8rra_ajustesNavegacao [data-neutron-aba][aria-current="true"]{background:var(--nn-principal,var(--surface-active)) !important;background-color:var(--nn-principal,var(--surface-active)) !important;background-image:none !important;color:#ffffff !important;border-radius:var(--radius-m,12px)}',
+            '.Jt8rra_ajustesNavegacao :is([aria-selected="true"],[aria-current="page"],[aria-current="true"],[data-active="true"],[data-state="active"]){background:var(--nn-principal,var(--surface-active)) !important;background-color:var(--nn-principal,var(--surface-active)) !important;background-image:none !important;color:#ffffff !important}',
             'body[data-nn-aba-ativa="1"] .Jt8rra_ajustesNavegacao button:not([data-neutron-aba]){background:transparent !important;color:var(--muted,#bdb5d8) !important}',
             '.Jt8rra_corpoDaSecao[data-nn-editando="1"] > :not([data-neutron-temas]){display:none !important}',
         ].join("\n");
@@ -300,7 +504,7 @@ const NEUTRON = {
     scriptCartao(ativo) {
         const cfg = this.config();
         return "var criarBotaoExcluir=" + criarBotaoExcluir.toString() + ";" +
-            "window.__neutronPresets=" + JSON.stringify(this.listarPresetsDetalhados()) + ";window.__neutronPresetAtivo=" + JSON.stringify(cfg.presetAtivo || "neutron-nova") + ";window.__neutronPresetsEmbutidos=" + JSON.stringify(this.listarPresetsEmbutidos()) + ";(" + neutronPagina.toString() + ")(" + (ativo ? "true" : "false") + ");";
+            "window.__neutronPresets=" + JSON.stringify(this.presets()) + ";window.__neutronPresetAtivo=" + JSON.stringify(cfg.presetAtivo || "neutron-nova") + ";window.__neutronPresetsEmbutidos=" + JSON.stringify(this.listarPresetsEmbutidos()) + ";(" + neutronPagina.toString() + ")(" + (ativo ? "true" : "false") + ");";
     },
 };
 
@@ -564,10 +768,94 @@ function neutronMesclarPreset(pad, lido) {
 }
 function neutronCssDoPreset(p, solido) {
     const e = p.escuro, c = p.claro;
+    // Superfícies saem da cor de fundo do preset (nunca de um roxo fixo): no escuro
+    // clareia um pouco com branco; no claro escurece um pouco com preto.
+    const mistura = (fundo, claro, peso) => "color-mix(in srgb, " + fundo + " " + peso + "%, " + (claro ? "black" : "white") + ")";
+    const superficies = (fundo, claro) => {
+        const m = (peso) => mistura(fundo, claro, peso);
+        return [
+            "--nn-fundo-base: " + fundo + " !important",
+            "--nn-fundo: " + fundo + " !important",
+            "--background: " + m(98) + " !important",
+            "--bg: " + m(96) + " !important",
+            "--bg-secondary: " + m(92) + " !important",
+            "--bg-tertiary: " + m(86) + " !important",
+            "--surface: " + m(90) + " !important",
+            "--surface-1: " + m(86) + " !important",
+            "--surface-2: " + m(80) + " !important",
+            "--card: " + m(88) + " !important",
+            "--modal-bg: " + m(92) + " !important",
+            "--sidebar-bg: " + m(96) + " !important",
+            "--input-bg: " + m(82) + " !important",
+            "--surface-sidebar: " + m(94) + " !important",
+            "--surface-raised: " + m(88) + " !important",
+            "--surface-input: " + m(82) + " !important",
+        ].join("; ");
+    };
+    const menuFundo = (fundo, claro) => mistura(fundo, claro, 90);
+    // Apelidos usados pelo app para ícones, legendas e textos secundários.
+    const variaveisMidia = (t) => [
+        "--nn-principal: " + t.principal + " !important",
+        "--nn-texto: " + t.texto + " !important",
+        "--nn-texto-secundario: " + t.texto_secundario + " !important",
+        "--interactive-normal: " + t.texto_secundario + " !important",
+        "--interactive-hover: " + t.texto + " !important",
+        "--interactive-active: " + t.principal + " !important",
+        "--interactive-muted: " + t.texto_secundario + " !important",
+        "--icon-primary: " + t.texto + " !important",
+        "--icon-secondary: " + t.texto_secundario + " !important",
+        "--icon-tertiary: " + t.texto_secundario + " !important",
+        "--icon-muted: " + t.texto_secundario + " !important",
+        "--text-primary: " + t.texto + " !important",
+        "--text-secondary: " + t.texto_secundario + " !important",
+        "--text-tertiary: " + t.texto_secundario + " !important",
+        "--text-muted: " + t.texto_secundario + " !important",
+        "--header-primary: " + t.texto + " !important",
+        "--header-secondary: " + t.texto_secundario + " !important",
+    ].join("; ");
     const partes = [
-        'html:not([data-tema="claro"]) { --blue: ' + e.principal + ' !important; --blue-light: ' + e.destaque + ' !important; --focus-ring: ' + e.destaque + ' !important; --surface-active: ' + e.principal + ' !important; --botao-borda: ' + e.destaque + ' !important; --sobre-ativo: #fff !important; --foreground: ' + e.texto + ' !important; --muted: ' + e.texto_secundario + ' !important; --soft: ' + e.texto_secundario + ' !important; }',
-        'html[data-tema="claro"] { --blue: ' + c.principal + ' !important; --blue-light: ' + c.destaque + ' !important; --focus-ring: ' + c.destaque + ' !important; --surface-active: ' + c.principal + ' !important; --botao-borda: ' + c.destaque + ' !important; --sobre-ativo: #fff !important; --foreground: ' + c.texto + ' !important; --muted: ' + c.texto_secundario + ' !important; --soft: ' + c.texto_secundario + ' !important; }',
+        'html:not([data-tema="claro"]) { ' + superficies(e.fundo, false) + '; --blue: ' + e.principal + ' !important; --blue-light: ' + e.destaque + ' !important; --focus-ring: ' + e.destaque + ' !important; --surface-active: ' + e.principal + ' !important; --botao-borda: ' + e.destaque + ' !important; --sobre-ativo: #fff !important; --foreground: ' + e.texto + ' !important; --muted: ' + e.texto_secundario + ' !important; --soft: ' + e.texto_secundario + ' !important; --text-muted: ' + e.texto_secundario + ' !important; --header-secondary: ' + e.texto_secundario + ' !important; --channels-default: ' + e.texto_secundario + ' !important; --channel-icon: ' + e.texto_secundario + ' !important; ' + variaveisMidia(e) + ' }',
+        'html[data-tema="claro"] { ' + superficies(c.fundo, true) + '; --blue: ' + c.principal + ' !important; --blue-light: ' + c.destaque + ' !important; --focus-ring: ' + c.destaque + ' !important; --surface-active: ' + c.principal + ' !important; --botao-borda: ' + c.destaque + ' !important; --sobre-ativo: #fff !important; --foreground: ' + c.texto + ' !important; --muted: ' + c.texto_secundario + ' !important; --soft: ' + c.texto_secundario + ' !important; --text-muted: ' + c.texto_secundario + ' !important; --header-secondary: ' + c.texto_secundario + ' !important; --channels-default: ' + c.texto_secundario + ' !important; --channel-icon: ' + c.texto_secundario + ' !important; ' + variaveisMidia(c) + ' }',
+        'html:not([data-tema="claro"]) [role="menu"], html:not([data-tema="claro"]) [role="listbox"], html:not([data-tema="claro"]) [role="dialog"], html:not([data-tema="claro"]) [data-radix-popper-content-wrapper] > * { background-color: ' + menuFundo(e.fundo, false) + ' !important; }',
+        'html[data-tema="claro"] [role="menu"], html[data-tema="claro"] [role="listbox"], html[data-tema="claro"] [role="dialog"], html[data-tema="claro"] [data-radix-popper-content-wrapper] > * { background-color: ' + menuFundo(c.fundo, true) + ' !important; }',
+        'html:not([data-tema="claro"]) h2, html:not([data-tema="claro"]) h3, html:not([data-tema="claro"]) [class*="category"], html:not([data-tema="claro"]) [class*="sectionTitle"], html:not([data-tema="claro"]) [class*="header"] { color: ' + e.texto_secundario + ' !important; }',
+        'html[data-tema="claro"] h2, html[data-tema="claro"] h3, html[data-tema="claro"] [class*="category"], html[data-tema="claro"] [class*="sectionTitle"], html[data-tema="claro"] [class*="header"] { color: ' + c.texto_secundario + ' !important; }',
     ];
+    // Ícones interativos (barra de mensagem, rodapé do usuário, membros e canais) seguem a cor principal.
+    const icones = ['[class*="_messageBar"] svg', '[class*="_messageBar"] button', '[class*="_composer"] svg', '[class*="_composer"] button',
+        '[class*="_toolbar"] svg', '[class*="_userPanel"] svg', '[class*="_userPanel"] button', '[class*="_userArea"] svg', '[class*="_accountPanel"] svg',
+        '[class*="_member"] svg', '[class*="_members"] svg', '[class*="_channel"] svg', '[class*="_canais"] svg'].join(", ");
+    partes.push('html:not([data-tema="claro"]) ' + icones + ' { color: ' + e.principal + ' !important; }');
+    partes.push('html[data-tema="claro"] ' + icones + ' { color: ' + c.principal + ' !important; }');
+    // Ícones de contorno (stroke) sem fill declarado continuam vazados, nunca blocos sólidos.
+    partes.push('[stroke]:not([stroke="none"]):not([fill]) { fill: none !important; }');
+    // Legendas e rótulos secundários (ex.: "@kera") seguem o texto secundário.
+    const rotulos = ['[class*="_userTag"]', '[class*="_discriminator"]', '[class*="_subtitle"]', '[class*="_secondaryText"]',
+        '[class*="_userPanel"] [class*="_secondary"]', '[class*="_member"] [class*="_sub"]'].join(", ");
+    partes.push('html:not([data-tema="claro"]) ' + rotulos + ' { color: ' + e.texto_secundario + ' !important; }');
+    partes.push('html[data-tema="claro"] ' + rotulos + ' { color: ' + c.texto_secundario + ' !important; }');
+    // Canal ativo/selecionado (pílula com a cor principal): ícone e texto sempre legíveis.
+    const ativosCanal = ':is(' + ['nav [aria-selected="true"]', 'aside:not(.Jt8rra_ajustesNavegacao) [aria-selected="true"]', 'nav [data-active="true"]', 'aside:not(.Jt8rra_ajustesNavegacao) [data-active="true"]',
+        'nav [aria-current="true"]', 'aside:not(.Jt8rra_ajustesNavegacao) [aria-current="true"]', 'nav [data-state="active"]', 'aside:not(.Jt8rra_ajustesNavegacao) [data-state="active"]',
+        'nav [class*="_channel_"][class*="active"]', 'aside:not(.Jt8rra_ajustesNavegacao) [class*="_channel_"][class*="active"]'].join(", ") + '):not(.Jt8rra_ajustesNavegacao *)';
+    partes.push(ativosCanal + ' svg, ' + ativosCanal + ' svg path, ' + ativosCanal + ' svg line, ' + ativosCanal + ' svg polygon, ' + ativosCanal + ' svg circle, ' + ativosCanal + ' span, ' + ativosCanal + ' div { color: #ffffff !important; }');
+    // Só pinta stroke/fill que já existem: ícones de contorno não viram blocos sólidos.
+    partes.push(ativosCanal + ' [stroke]:not([stroke="none"]) { stroke: #ffffff !important; }');
+    partes.push(ativosCanal + ' [fill]:not([fill="none"]) { fill: #ffffff !important; }');
+    // Aba ativa da barra lateral de Configurações: usa a Cor principal do preset, nunca roxo fixo.
+    const navAjustes = ':is(.Jt8rra_ajustesNavegacao, [class*="ajustesNavegacao" i])';
+    const ativosAjustes = navAjustes + ' :is([aria-selected="true"], [aria-current="page"], [aria-current="true"], [data-active="true"], [data-state="active"], [class*="active" i], [class*="selected" i])';
+    partes.push('html ' + ativosAjustes + ' { background: var(--nn-principal) !important; background-color: var(--nn-principal) !important; background-image: none !important; color: #ffffff !important; }');
+    // Ícones da navegação de Configurações: nada de fundo branco nem fill sólido em contornos.
+    const vetoresAjustes = '.Jt8rra_ajustesNavegacao :is(svg, rect, path, circle, line, polygon, polyline)';
+    partes.push('html body ' + vetoresAjustes + ' { background: transparent !important; background-color: transparent !important; }');
+    partes.push('html body .Jt8rra_ajustesNavegacao svg { background: transparent !important; background-color: transparent !important; }');
+    partes.push('html body .Jt8rra_ajustesNavegacao [stroke]:not([stroke="none"]) { fill: none !important; }');
+    partes.push('html body .Jt8rra_ajustesNavegacao svg :is(path, rect, circle, polygon, polyline):is([fill="currentColor"], [fill="#fff"], [fill="#ffffff"], [fill="white"]):not([data-nn-manter-fill]) { fill: none !important; }');
+    const raizAjustesCss = ':is([role="dialog"], [class*="_modal"], [class*="_dialog"]):has(.Jt8rra_ajustesNavegacao)';
+    const fecharAjustes = raizAjustesCss + ' :is(button, [role="button"]):is([aria-label*="fechar" i], [title*="fechar" i], [aria-label*="close" i], [title*="close" i])';
+    partes.push(fecharAjustes + ' { background: var(--nn-principal) !important; background-color: var(--nn-principal) !important; background-image: none !important; color: #ffffff !important; border-color: var(--nn-principal) !important; }');
+    partes.push('[data-neutron-menu] :is(.nn-fundo-cartao, [data-modo])[aria-checked="true"], [data-neutron-menu] :is(.nn-fundo-ativo, [data-ativo="1"]) { border-color: var(--nn-principal) !important; background-color: color-mix(in srgb, var(--nn-principal) 18%, transparent) !important; }');
     if (solido) {
         partes.push('html:not([data-tema="claro"]) { --background: ' + e.fundo + ' !important; }');
         partes.push('html[data-tema="claro"] { --background: ' + c.fundo + ' !important; }');
@@ -598,6 +886,12 @@ function neutronTemas(dados) {
     var painel = null;
     var ABA = "data-neutron-aba";
     var OCULTO = "data-neutron-oculto";
+    function sincronizarPresets(parcial) {
+        if (window.__neutronSincronizarPresets)
+            return window.__neutronSincronizarPresets(parcial);
+        try { window.dispatchEvent(new CustomEvent("nn-presets-atualizados", { detail: parcial || {} })); } catch (e) { }
+        return parcial || {};
+    }
 
     function el(tag, cls, texto) {
         var e = document.createElement(tag);
@@ -625,7 +919,11 @@ function neutronTemas(dados) {
         ui.cores.forEach(function (inp) {
             var t = inp.getAttribute("data-tema");
             var c = inp.getAttribute("data-chave");
-            if (preset[t] && preset[t][c]) inp.value = preset[t][c];
+            var valor = (preset[t] && preset[t][c]) || (PADRAO[t] && PADRAO[t][c]);
+            if (!valor) return;
+            inp.value = valor;
+            // O visual (swatch) e a prévia leem o input: avisa os listeners do bloco.
+            try { inp.dispatchEvent(new Event("input", { bubbles: true })); } catch (e) { }
         });
     }
     function linha(titulo, desc, controle) {
@@ -706,6 +1004,18 @@ function neutronTemas(dados) {
         p.claro.fundo = p.claro.fundo || (preset.claro && preset.claro.fundo) || PADRAO.claro.fundo;
         return p;
     }
+    function dadosDoPreset(cores) {
+        var vivo = window.__neutronCfg || cfg;
+        return {
+            escuro: cores.escuro,
+            claro: cores.claro,
+            fundo: vivo.fundo || "",
+            video: vivo.video || "",
+            escurecimento: typeof vivo.escurecer === "number" ? vivo.escurecer : 0.4,
+            desfoque: typeof vivo.blur === "number" ? vivo.blur : 10,
+            opacidade: typeof vivo.opacidade === "number" ? vivo.opacidade : 0.48,
+        };
+    }
     function construirPainel() {
         ui = { cores: [], temaAtual: "escuro", abasTema: {}, blocos: {} };
         var p = el("div", "nn-menu-corpo");
@@ -743,12 +1053,15 @@ function neutronTemas(dados) {
                 if (achado) {
                     preset = coresDoPreset(nome);
                     sincronizarInputs();
-                    enviarPreset(preset);
+                    // Presets salvos no disco precisam ser lidos inteiros (cores + plano de fundo).
+                    if (nome !== "Padrão" && !ehEmbutido(nome)) enviar("carregar-preset", { nome: nome });
+                    else enviarPreset(preset);
                 } else {
                     enviar("carregar-preset", { nome: nome });
                 }
                 enviarCfg({ presetAtivo: nome });
             }
+            sincronizarPresets({ presetAtivo: cfg.presetAtivo });
             atualizarListaPresets();
             avisoTemas.textContent = "";
         }
@@ -770,6 +1083,8 @@ function neutronTemas(dados) {
                 enviarPreset(PADRAO);
                 enviarCfg({ presetAtivo: "neutron-nova" });
             }
+            window.__neutronPresets = (window.__neutronPresets || []).filter(function (p) { return p && p.nome !== nome; });
+            sincronizarPresets({ presets: window.__neutronPresets, presetAtivo: cfg.presetAtivo });
             if (window.__neutronCartao && window.__neutronCartao.removerPreset) {
                 window.__neutronCartao.removerPreset(nome);
             }
@@ -812,6 +1127,20 @@ function neutronTemas(dados) {
         }
         atualizarListaPresets();
         window.__neutronTemasLista = atualizarListaPresets;
+        window.addEventListener("nn-presets-atualizados", function (e) {
+            var d = e && e.detail ? e.detail : {};
+            if (Array.isArray(d.embutidos)) {
+                embutidos = d.embutidos.map(function (p) { return typeof p === "string" ? p : p && p.nome; }).filter(Boolean);
+                embutidosDados = d.embutidos.filter(function (p) { return p && typeof p === "object"; });
+            }
+            if (Array.isArray(d.presets)) {
+                window.__neutronPresets = d.presets;
+                presetsDisponiveis = d.presets.map(function (p) { return p && p.nome; }).filter(Boolean)
+                    .concat(embutidos).filter(function (n, i, lista) { return lista.indexOf(n) === i; });
+            }
+            if (typeof d.presetAtivo === "string") cfg.presetAtivo = d.presetAtivo;
+            atualizarListaPresets();
+        });
 
         var faixaBlur = el("input", "nn-menu-faixa");
         faixaBlur.type = "range";
@@ -877,9 +1206,11 @@ function neutronTemas(dados) {
             var nome = (inputNome.value || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
             if (!nome) { inputNome.focus(); return; }
             var coresAtuais = coletarCores();
-            enviar("salvar-preset", { nome: nome, dados: coresAtuais });
+            enviar("salvar-preset", { nome: nome, dados: dadosDoPreset(coresAtuais) });
             enviarCfg({ presetAtivo: nome });
-            if (presetsDisponiveis.indexOf(nome) === -1) presetsDisponiveis.push(nome);
+            var lista = (window.__neutronPresets || []).filter(function (p) { return p && p.nome !== nome; });
+            lista.push({ nome: nome, escuro: coresAtuais.escuro, claro: coresAtuais.claro });
+            sincronizarPresets({ presets: lista, presetAtivo: nome });
             presetEmEdicao = nome;
             atualizarListaPresets();
             if (window.__neutronCartao && window.__neutronCartao.adicionarPreset) {
@@ -894,8 +1225,22 @@ function neutronTemas(dados) {
         var linhaAcoes = el("div", "nn-rodape-linha");
         linhaAcoes.appendChild(botao("Aplicar / Salvar", function () {
             var coresAtuais = coletarCores();
-            enviarPreset(coresAtuais);
+            var dadosAtuais = dadosDoPreset(coresAtuais);
+            dadosAtuais.incluirFundo = true; // o processo principal lê o plano de fundo vivo
             var nome = nomeAtual();
+            if (nome !== "neutron-nova" && !ehEmbutido(nome)) {
+                // Grava também o arquivo do preset escolhido, não só o preset ativo.
+                enviar("salvar-preset", { nome: nome, dados: dadosAtuais });
+                enviarCfg({ presetAtivo: nome });
+            } else {
+                enviarPreset(dadosAtuais);
+            }
+            if (nome !== "neutron-nova" && !ehEmbutido(nome)) {
+                var lista = (window.__neutronPresets || []).filter(function (p) { return p && p.nome !== nome; });
+                lista.push({ nome: nome, escuro: coresAtuais.escuro, claro: coresAtuais.claro });
+                window.__neutronPresets = lista;
+            }
+            sincronizarPresets({ presets: window.__neutronPresets || [], presetAtivo: nome });
             if (window.__neutronCartao && window.__neutronCartao.adicionarPreset) {
                 window.__neutronCartao.adicionarPreset(nome, coresAtuais.escuro);
             }
@@ -903,7 +1248,7 @@ function neutronTemas(dados) {
         linhaAcoes.appendChild(botao("Excluir preset", function () { excluirPreset(presetEmEdicao); }, "nn-destrutivo"));
         linhaAcoes.appendChild(botao("Exportar JSON", function () {
             var nome = nomeAtual() + ".preset.json";
-            var blob = new Blob([JSON.stringify(coletarCores(), null, 2)], { type: "application/json" });
+            var blob = new Blob([JSON.stringify(dadosDoPreset(coletarCores()), null, 2)], { type: "application/json" });
             var a = document.createElement("a");
             a.href = URL.createObjectURL(blob);
             a.download = nome;
@@ -994,7 +1339,6 @@ function neutronTemas(dados) {
     }
 
 function injetarAba() {
-if (document.querySelector("[" + ABA + "]")) return;
 var g = grupoAplicativo();
 if (!g) return;
 var apar = null;
@@ -1002,12 +1346,32 @@ Array.prototype.forEach.call(g.querySelectorAll("button"), function (b) {
 if (!apar && (b.textContent || "").trim() === "Aparência") apar = b;
 });
 if (!apar) return;
+function aplicarIcone(botao, tipo) {
+var svg = botao && botao.querySelector("svg");
+if (!svg) return;
+svg.setAttribute("viewBox", "0 0 24 24");
+svg.setAttribute("fill", "none");
+svg.setAttribute("stroke", "currentColor");
+svg.setAttribute("stroke-width", "2");
+svg.setAttribute("stroke-linecap", "round");
+svg.setAttribute("stroke-linejoin", "round");
+svg.setAttribute("data-nn-icone", tipo);
+if (tipo === "contraste") {
+svg.innerHTML = '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path data-nn-manter-fill="1" d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>';
+} else {
+svg.innerHTML = '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>';
+}
+}
+aplicarIcone(apar, "contraste");
+var existente = document.querySelector("[" + ABA + "]");
+if (existente) { aplicarIcone(existente, "lapis"); return; }
 var aba = apar.cloneNode(true);
 aba.removeAttribute("id");
 aba.removeAttribute("aria-current");
 aba.setAttribute(ABA, "1");
 var rot = aba.querySelector("span");
 if (rot) rot.textContent = "Editar temas";
+aplicarIcone(aba, "lapis");
 aba.addEventListener("click", function (e) {
 e.preventDefault();
 e.stopPropagation();
@@ -1059,10 +1423,56 @@ function neutronEscurecer(v) {
 function neutronCor(v) {
     return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "";
 }
+function neutronMidiaUrl(v) {
+    return typeof v === "string" && /^neutron:\/\/midia\/[a-zA-Z0-9._-]+$/.test(v.trim());
+}
+function neutronMime(nome) {
+    return {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+        ".mp4": "video/mp4", ".webm": "video/webm",
+    }[nn_path.extname(String(nome || "")).toLowerCase()] || "application/octet-stream";
+}
+function neutronCaminhoDeFileUrl(v) {
+    try {
+        const u = new URL(v);
+        if (u.protocol !== "file:")
+            return "";
+        let p = decodeURIComponent(u.pathname);
+        if (/^\/[a-zA-Z]:/.test(p))
+            p = p.slice(1);
+        return nn_path.normalize(p);
+    }
+    catch {
+        return "";
+    }
+}
+function neutronArquivoMidia(v) {
+    const caminho = neutronCaminhoDeFileUrl(v);
+    if (!caminho)
+        return false;
+    const pasta = nn_path.resolve(NEUTRON.arquivo("midia"));
+    const alvo = nn_path.resolve(caminho);
+    return alvo !== pasta && alvo.startsWith(pasta + nn_path.sep);
+}
+function neutronFundoValido(v) {
+    if (typeof v !== "string") return false;
+    if (neutronMidiaUrl(v) || neutronArquivoMidia(v))
+        return true;
+    if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(v) && v.length <= 40 * 1024 * 1024)
+        return true;
+    try {
+        return new URL(v).protocol === "https:";
+    }
+    catch {
+        return false;
+    }
+}
 function neutronVideo(v) {
     if (typeof v !== "string") return "";
     const s = v.trim();
     if (!s) return "";
+    if (neutronMidiaUrl(s)) return s;
+    if (/^data:video\/(mp4|webm);base64,/i.test(s)) return s;
     try {
         const u = new URL(s);
         if (u.protocol === "https:") return u.href;
@@ -1082,7 +1492,7 @@ function neutronVideoFundo(cfg) {
     var overlay = document.getElementById(OID);
     function urlDoVideo(v) {
         v = String(v || "");
-        if (/^https:/i.test(v)) return v;
+        if (/^(https|data|blob):/i.test(v) || /^neutron:\/\/midia\/[a-zA-Z0-9._-]+$/.test(v)) return v;
         var p = v.replace(/\\/g, "/");
         if (p.charAt(0) !== "/") p = "/" + p;
         return "file://" + p;
@@ -1135,11 +1545,13 @@ function neutronVideoFundo(cfg) {
         });
         video.addEventListener("error", function () {
             if (!document.getElementById(ID)) return;
-            aviso("Não foi possível carregar o vídeo.");
+            var erro = video.error;
+            var detalhe = erro ? " (código " + erro.code + (erro.message ? ": " + erro.message : "") + ")" : "";
+            aviso("Não foi possível carregar o vídeo" + detalhe + ".");
         });
         video.addEventListener("canplay", function () {
             if (!document.getElementById(ID)) return;
-            avisoSe("Aplicado!", /Aplicando|Validando|Salvando/);
+            avisoSe("Fundo aplicado!", /Aplicando|Validando|Salvando/);
         });
     }
     var src = urlDoVideo(cfg.video);
@@ -1147,8 +1559,64 @@ function neutronVideoFundo(cfg) {
         video.setAttribute("src", src);
         try { video.load(); } catch (e) { }
     }
+    video.muted = true;
+    video.loop = true;
+    video.autoplay = true;
     var p = video.play();
-    if (p && p.catch) p.catch(function () { });
+    if (p && p.catch) p.catch(function (err) {
+        aviso("Não foi possível tocar o vídeo: " + (err && err.message ? err.message : err));
+    });
+}
+function neutronSincronizarFundo(cfg) {
+    cfg = cfg || {};
+    var ID = "nn-imagem-fundo";
+    var raiz = document.documentElement;
+    function status(msg) {
+        var a = document.querySelector('[data-nn-fundo-status="imagem"]') || document.querySelector("[data-nn-fundo-status]");
+        if (a) a.textContent = msg;
+    }
+    function removerImagem() {
+        var i = document.getElementById(ID);
+        if (i && i.parentNode) i.parentNode.removeChild(i);
+        raiz.classList.remove("nn-com-midia");
+    }
+    if (!cfg.ativo) {
+        removerImagem();
+        neutronVideoFundo({ ativo: false, video: "" });
+        return;
+    }
+    if (cfg.video) {
+        removerImagem();
+        neutronVideoFundo(cfg);
+        return;
+    }
+    if (!cfg.fundo) {
+        removerImagem();
+        neutronVideoFundo({ ativo: true, video: "" });
+        return;
+    }
+    // Imagem/GIF: mesmo esquema do vídeo, mas num <img> fixo atrás da interface.
+    neutronVideoFundo({ ativo: true, video: "" });
+    var img = document.getElementById(ID);
+    if (!img) {
+        img = document.createElement("img");
+        img.id = ID;
+        img.alt = "";
+        img.style.cssText = "position:fixed;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;pointer-events:none;z-index:-1;";
+        (document.body || raiz).appendChild(img);
+        img.addEventListener("error", function () {
+            status("Não consegui carregar a imagem de fundo (arquivo movido, bloqueado ou link inválido).");
+        });
+        img.addEventListener("load", function () {
+            var a = document.querySelector('[data-nn-fundo-status="imagem"]') || document.querySelector("[data-nn-fundo-status]");
+            if (a && /Aplicando|Validando|Salvando|Conferindo/.test(a.textContent || "")) a.textContent = "Fundo aplicado!";
+        });
+    }
+    raiz.classList.add("nn-com-midia");
+    raiz.classList.remove("nn-com-video");
+    img.style.filter = "brightness(calc(1 - var(--nn-escurecer, 0.4)))";
+    if (img.getAttribute("src") !== cfg.fundo)
+        img.src = cfg.fundo;
 }
 function neutronClassificarMidia(url) {
     if (typeof url !== "string") return "";
@@ -1170,6 +1638,648 @@ function neutronMidiaMarcar(el) {
     if (typeof el.hasAttribute !== "function" && typeof el.getAttribute === "function" && el.getAttribute("data-nn-processado")) return false;
     el.setAttribute("data-nn-processado", "1");
     return true;
+}
+function neutronLimparCanais() {
+    if (window.__neutronLimparCanaisOcupado) return;
+    window.__neutronLimparCanaisOcupado = true;
+    try {
+        var raiz = document.body || document.documentElement;
+        if (!raiz) return;
+        // Cor de fundo real: rgb/rgba com alfa > 0.5 (ignora transparente).
+        function fundoAtivo(el) {
+            if (!el)
+                return false;
+            var bg = getComputedStyle(el).backgroundColor || "";
+            if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)")
+                return false;
+            var m = /^rgba?\(([^)]+)\)$/.exec(bg);
+            if (!m)
+                return false;
+            var p = m[1].split(",").map(function (x) { return parseFloat(x); });
+            return (p.length > 3 ? p[3] : 1) > 0.5;
+        }
+        function ehAtivo(el) {
+            if (!el)
+                return false;
+            if (fundoAtivo(el))
+                return true;
+            // pai imediato só conta se a "pílula" dele se destacar do avô
+            var pai = el.parentElement;
+            if (pai && fundoAtivo(pai)) {
+                var avo = pai.parentElement;
+                return !avo || getComputedStyle(pai).backgroundColor !== getComputedStyle(avo).backgroundColor;
+            }
+            return false;
+        }
+        var svgs = raiz.querySelectorAll('nav svg, aside svg, [class*="_channel"] svg, [class*="_canais"] svg, [class*="channelItem"] svg');
+        for (var i = 0; i < svgs.length; i++) {
+            var svg = svgs[i];
+            if (svg.closest && svg.closest('[data-neutron-menu], [data-neutron-temas], [data-neutron-cartao], [data-neutron-aba]')) continue;
+            // Não mexe nos controles de áudio do rodapé do usuário.
+            if (svg.closest && svg.closest('[data-nn-audio], [data-nn-painel-usuario], [aria-label*="microfone" i], [aria-label*="udio" i], [aria-label*="ilenciar" i], [aria-label*="nsurdecer" i], [title*="icrofone" i], [title*="udio" i], [title*="ilenciar" i], [title*="nsurdecer" i]')) continue;
+            // sobe até a menor linha clicável que já tenha o nome do canal
+            var linha = null;
+            var no = svg.parentElement;
+            for (var n = 0; no && n < 6; n++, no = no.parentElement) {
+                if (no.closest && no.closest('[data-neutron-menu], [data-neutron-temas], [data-neutron-cartao]')) break;
+                var t = (no.textContent || "").trim();
+                if (t && t.length <= 120) { linha = no; break; }
+            }
+            if (!linha) continue;
+            var filhos = linha.querySelectorAll("span, div");
+            for (var j = 0; j < filhos.length; j++) {
+                var f = filhos[j];
+                if (f.matches && f.matches('[aria-selected="true"], [data-active="true"], [aria-current="true"], [role="button"], [role="option"], [tabindex]')) continue;
+                if (!(f.textContent || "").trim()) continue;
+                f.style.setProperty("background", "transparent", "important");
+                f.style.setProperty("background-color", "transparent", "important");
+            }
+            // Ícone do canal ativo (pílula colorida): branco puro via filtro, sem preencher contornos.
+            var icones = linha.querySelectorAll("svg");
+            if (ehAtivo(linha)) {
+                linha.style.setProperty("color", "#ffffff", "important");
+                linha.setAttribute("data-nn-cor-forcada", "1");
+                for (var q = 0; q < icones.length; q++) {
+                    icones[q].style.setProperty("filter", "brightness(0) invert(1)", "important");
+                    icones[q].setAttribute("data-nn-icone-forcado", "1");
+                }
+            } else {
+                if (linha.getAttribute("data-nn-cor-forcada") === "1") {
+                    linha.style.removeProperty("color");
+                    linha.removeAttribute("data-nn-cor-forcada");
+                }
+                for (var v = 0; v < icones.length; v++) {
+                    if (icones[v].getAttribute("data-nn-icone-forcado") === "1") {
+                        icones[v].style.removeProperty("filter");
+                        icones[v].removeAttribute("data-nn-icone-forcado");
+                    }
+                }
+            }
+        }
+    } finally {
+        window.__neutronLimparCanaisOcupado = false;
+    }
+}
+// Agendador único: rAF quando visível, 250ms em segundo plano.
+function neutronAgendarTrabalho(fn) {
+    if (typeof fn !== "function") return;
+    window.__nnFila = window.__nnFila || [];
+    if (window.__nnFila.indexOf(fn) === -1) window.__nnFila.push(fn);
+    if (window.__nnAgendado) return;
+    window.__nnAgendado = true;
+    var rodar = function () {
+        window.__nnAgendado = false;
+        var fila = window.__nnFila.splice(0);
+        for (var i = 0; i < fila.length; i++) { try { fila[i](); } catch (e) { } }
+    };
+    if (document.hidden) setTimeout(rodar, 250);
+    else requestAnimationFrame(rodar);
+}
+// Em segundo plano: pausa vídeos (menos PiP) e retoma ao voltar.
+function neutronInatividade() {
+    if (window.__neutronInatividade) { window.__neutronInatividade.aplicar(); return; }
+    function liberar() {
+        if (!document.hidden) document.documentElement.classList.remove("nn-inativo");
+    }
+    function aplicar() {
+        if (!document.hidden) liberar();
+        var inativo = document.hidden || document.documentElement.classList.contains("nn-inativo");
+        var videos = document.querySelectorAll("video");
+        for (var i = 0; i < videos.length; i++) {
+            var v = videos[i];
+            if (document.pictureInPictureElement && document.pictureInPictureElement === v) continue;
+            if (inativo) {
+                if (!v.paused) { v.setAttribute("data-nn-pausado", "1"); try { v.pause(); } catch (e) { } }
+            } else if (v.getAttribute("data-nn-pausado") === "1" || v.id === "nn-video-fundo") {
+                v.removeAttribute("data-nn-pausado");
+                var p = v.play();
+                if (p && p.catch) p.catch(function () { });
+            }
+        }
+    }
+    document.addEventListener("visibilitychange", function () { liberar(); aplicar(); });
+    window.addEventListener("blur", aplicar);
+    window.addEventListener("focus", function () { liberar(); aplicar(); });
+    document.addEventListener("focusin", liberar, true);
+    window.__neutronInatividade = { aplicar: aplicar, liberar: liberar };
+    liberar();
+    aplicar();
+}
+// Pinta a barra de título superior (Trivo + - ❐ ×) com a cor do preset, localizando-a pelo DOM.
+function neutronPintarBarraTitulo() {
+    var alvo = window.__nnBarraTitulo;
+    function serve(el) {
+        if (!el || !document.contains(el)) return false;
+        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        return !!(r && r.top <= 2 && r.height >= 24 && r.height <= 48 && r.width > window.innerWidth * 0.8);
+    }
+    if (!serve(alvo)) {
+        alvo = null;
+        var todos = document.querySelectorAll("body *");
+        for (var i = 0; i < todos.length; i++) {
+            var el = todos[i];
+            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            if (!r || r.top > 2 || r.height < 24 || r.height > 48 || r.width <= window.innerWidth * 0.8) continue;
+            var arrastavel = false;
+            try {
+                var cs = getComputedStyle(el);
+                arrastavel = (cs.webkitAppRegion || cs.getPropertyValue("-webkit-app-region") || "") === "drag";
+            } catch (e) { }
+            if ((el.textContent || "").indexOf("Trivo") === -1 && !arrastavel) continue;
+            alvo = el;
+            break;
+        }
+        window.__nnBarraTitulo = alvo;
+    }
+    if (!alvo) return;
+    alvo.style.setProperty("background-color", "var(--nn-fundo)", "important");
+    alvo.style.setProperty("background", "var(--nn-fundo)", "important");
+}
+// Troca SOMENTE os ícones de status de voz (mic/fone mutados) dos membros na call.
+function neutronMelhorarIconesCall() {
+    var DESENHOS = {
+        mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 11 6"/><path d="M12 18v4"/><path d="M8 22h8"/><path d="m2 2 20 20"/>',
+        fone: '<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/><path d="m2 2 20 20"/>',
+    };
+    function rotulo(el) {
+        var t = "";
+        for (var n = 0; el && n < 3; n++, el = el.parentElement)
+            t += " " + (el.getAttribute ? (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " + (el.getAttribute("data-tooltip") || "") : "");
+        return t.toLowerCase();
+    }
+    function emConfiguracoes(el) {
+        return !!(el && el.closest && el.closest('[role="dialog"], [class*="settings" i], [class*="config" i], [data-neutron-menu], [data-neutron-temas], [data-neutron-cartao], [data-neutron-aba], [data-nn-ptt-caixa]'));
+    }
+    function noRodape(el) {
+        return !!(el && el.closest && el.closest('[data-nn-painel-usuario], [class*="_userPanel"], [class*="_userArea"], [class*="_accountPanel"], [class*="_painelUsuario"]'));
+    }
+    function emControleInterativo(el) {
+        var c = el && el.closest ? el.closest('button, [role="button"], [role="switch"], a, [aria-pressed], [aria-checked]') : null;
+        if (!c) return false;
+        if (c.closest && c.closest('[data-nn-painel-usuario], [class*="_userPanel"], [class*="_userArea"], [class*="_accountPanel"], [class*="_painelUsuario"], [class*="_controls"], [class*="_controlBar"], [class*="_callControls"], [class*="_barraDeControles"]')) return true;
+        return /micro|mic|mudo|mut|fone|headphone|deafen|surdo|ensurdec|audio/.test(rotulo(c)) ||
+            c.hasAttribute("aria-pressed") || c.hasAttribute("aria-checked") || c.getAttribute("role") === "switch";
+    }
+    function emListaMembros(el) {
+        return !!(el && el.closest && el.closest('[class*="_member"], [class*="_members"], [class*="_membros"], [class*="_participant"], [class*="voiceUser"], [class*="voiceMember"], [role="listitem"]'));
+    }
+    function ehTela(svg) {
+        return /tela|screen|transmiss|compartilh|share|monitor|janela/.test(rotulo(svg));
+    }
+    function contextoVoz(el) {
+        return !!(el && el.closest && el.closest('[class*="_voice"], [class*="_voz"], [class*="voiceUser"], [class*="voiceMember"], [class*="callParticipant"], [class*="_participant"], [class*="_call"]'));
+    }
+    function temRotuloAudio(svg) {
+        return /micro|mic|mudo|mut|fone|headphone|deafen|surdo|ensurdec|audio/.test(rotulo(svg));
+    }
+    function aDireitaDoNome(svg, linha) {
+        var r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
+        if (!r || !r.width) return false;
+        var textos = linha.querySelectorAll("span, div, p, strong, b, label");
+        for (var i = 0; i < textos.length; i++) {
+            var el = textos[i];
+            if (el.contains(svg) || el.children.length) continue;
+            var t = (el.textContent || "").trim();
+            if (!t || t.length > 80) continue;
+            var rr = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            if (rr && rr.width && rr.left < r.left) return true;
+        }
+        return false;
+    }
+    function linhaDoParticipante(svg) {
+        var no = svg.parentElement;
+        for (var n = 0; no && n < 8; n++, no = no.parentElement) {
+            if (no.tagName === "BODY" || no.tagName === "HTML") return null;
+            if (emConfiguracoes(no)) return null;
+            if (no.closest && no.closest('[class*="_category"], [class*="_categoria"], [class*="_channelHeader"], [class*="_headerCanal"]')) return null;
+            var t = (no.textContent || "").replace(/\s+/g, " ").trim();
+            var svgs = no.querySelectorAll ? no.querySelectorAll("svg") : [];
+            if (t && t.length <= 120 && svgs.length >= 1) return no;
+        }
+        return null;
+    }
+    function desenhar(svg, tipo) {
+        var pronto = svg.getAttribute("data-nn-icone-call") === tipo && svg.getAttribute("viewBox") === "0 0 24 24" &&
+            svg.getAttribute("fill") === "none" && svg.getAttribute("stroke") === "currentColor" &&
+            svg.getAttribute("stroke-width") === "2.2" && svg.childElementCount > 0;
+        if (pronto) return;
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2.2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.innerHTML = DESENHOS[tipo];
+        svg.setAttribute("data-nn-icone-call", tipo);
+    }
+    var svgs = document.querySelectorAll('[class*="_voice"] svg, [class*="_voz"] svg, [class*="voiceUser"] svg, [class*="voiceMember"] svg, [class*="callParticipant"] svg, [class*="_participant"] svg, [class*="_call"] svg, [class*="_member"] svg, [class*="_members"] svg');
+    var vistos = [];
+    for (var i = 0; i < svgs.length; i++) {
+        var svg = svgs[i];
+        // Nunca em Configurações, no rodapé, na barra de controles, em categorias ou no ícone do canal.
+        if (emConfiguracoes(svg) || noRodape(svg) || emControleInterativo(svg)) continue;
+        if (ehTela(svg)) continue;
+        var linha = linhaDoParticipante(svg);
+        if (!linha || vistos.indexOf(linha) !== -1) continue;
+        // Exclusivamente status passivo na lista de membros de uma call.
+        if (!contextoVoz(linha) || !emListaMembros(linha)) continue;
+        var temAvatar = !!(linha.querySelector && linha.querySelector('img, [class*="avatar" i], [class*="foto" i]'));
+        if (!temAvatar && !temRotuloAudio(svg)) continue;
+        if (!aDireitaDoNome(svg, linha)) continue;
+        // 1º ícone = microfone cortado, 2º = headphone cortado (monitor/tela e avatar ficam de fora).
+        var icones = Array.prototype.filter.call(linha.querySelectorAll("svg"), function (s) {
+            if (emConfiguracoes(s) || noRodape(s) || emControleInterativo(s)) return false;
+            if (s.closest && s.closest('[class*="avatar" i], [class*="foto" i]')) return false;
+            var r = s.getBoundingClientRect ? s.getBoundingClientRect() : null;
+            if (r && r.width > 28) return false;
+            if (ehTela(s)) return false;
+            return aDireitaDoNome(s, linha);
+        });
+        if (!icones.length) continue;
+        vistos.push(linha);
+        if (icones[0]) desenhar(icones[0], "mic");
+        if (icones[1]) desenhar(icones[1], "fone");
+    }
+}
+// PTT: aciona/desmuta o microfone enquanto a tecla global está pressionada.
+function neutronPtt() {
+    if (window.__neutronPtt) return;
+    var estado = { segurando: false, eraMutado: false, botao: null };
+    function rotulo(b) {
+        return ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("data-tooltip") || "")).toLowerCase();
+    }
+    function acharMic() {
+        var botoes = document.querySelectorAll('button, [role="button"]');
+        var melhor = null;
+        for (var i = 0; i < botoes.length; i++) {
+            var r = rotulo(botoes[i]);
+            if (!/micro|mic/.test(r) || /tela|screen/.test(r)) continue;
+            if (!/desmut|unmut|ativar/.test(r)) return botoes[i];
+            melhor = melhor || botoes[i];
+        }
+        return melhor;
+    }
+    function mutado(b) {
+        if (!b) return false;
+        if (b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true" || b.getAttribute("data-state") === "on") return true;
+        var r = rotulo(b);
+        return /(^|\s)(mud|mut|silenc)/.test(r) && !/desmut|unmut/.test(r);
+    }
+    window.__neutronPtt = {
+        aplicar: function (ativo) {
+            var b = acharMic();
+            if (!b) return;
+            if (ativo) {
+                if (estado.segurando) return;
+                estado.segurando = true;
+                estado.botao = b;
+                estado.eraMutado = mutado(b);
+                if (estado.eraMutado) b.click();
+            } else {
+                if (!estado.segurando) return;
+                estado.segurando = false;
+                if (estado.eraMutado && estado.botao && document.contains(estado.botao)) estado.botao.click();
+                estado.botao = null;
+            }
+        }
+    };
+}
+// Habilita a coluna "VALE SEMPRE" da linha "Apertar para falar" e captura a tecla.
+function neutronAtalhosPtt(teclaInicial) {
+    if (window.__neutronAtalhosPtt) {
+        if (typeof teclaInicial === "string") window.__neutronAtalhosPtt.definir(teclaInicial);
+        window.__neutronAtalhosPtt.varrer();
+        return;
+    }
+    var teclaAtual = typeof teclaInicial === "string" ? teclaInicial : "";
+    var capturando = false;
+    function texto(el) { return (el && el.textContent || "").replace(/\s+/g, " ").trim(); }
+    function folhaCom(txt) {
+        var todos = document.querySelectorAll("div, span, p, td, th, label, h1, h2, h3, h4");
+        for (var i = 0; i < todos.length; i++) {
+            if (todos[i].children.length === 0 && texto(todos[i]).toLowerCase().indexOf(txt) !== -1) return todos[i];
+        }
+        return null;
+    }
+    function nomeTecla(e) {
+        if (e.type === "mousedown") {
+            if (e.button === 1) return "Mouse3";
+            if (e.button === 3) return "Mouse4";
+            if (e.button === 4) return "Mouse5";
+            return "";
+        }
+        var mapa = { ControlLeft: "LeftControl", ControlRight: "RightControl", ShiftLeft: "LeftShift", ShiftRight: "RightShift", AltLeft: "LeftAlt", AltRight: "RightAlt", MetaLeft: "LeftMeta", MetaRight: "RightMeta", Space: "Space", CapsLock: "CapsLock", Escape: "Escape", Tab: "Tab", Enter: "Enter", Backspace: "Backspace", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight" };
+        if (mapa[e.code]) return mapa[e.code];
+        if (/^F([1-9]|1[0-9]|2[0-4])$/.test(e.key || "")) return e.key;
+        if (e.key && e.key.length === 1) return e.key.toUpperCase();
+        if (e.key && e.key !== "Unidentified") return e.key;
+        return "";
+    }
+    function enviar(nome) {
+        try { console.log("__NEUTRON__:cfg:" + JSON.stringify({ pttGlobalTecla: nome || "" })); } catch (err) { }
+    }
+    function desenhar(caixa) {
+        caixa.textContent = "";
+        caixa.style.cssText = "display:inline-flex;align-items:center;justify-content:space-between;gap:6px;min-width:72px;max-width:180px;box-sizing:border-box;padding:4px 6px 4px 10px;border-radius:999px;border:1px solid var(--botao-borda,rgba(170,140,250,.55));background:var(--surface-input,rgba(255,255,255,.06));color:var(--foreground,#fff);font:inherit;font-size:.85em;cursor:pointer;line-height:1.2";
+        var rotulo = document.createElement("span");
+        rotulo.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        rotulo.textContent = capturando ? "Aperte uma tecla..." : (teclaAtual || "Nenhum");
+        caixa.appendChild(rotulo);
+        if (!capturando && teclaAtual) {
+            var limpar = document.createElement("button");
+            limpar.type = "button";
+            limpar.textContent = "×";
+            limpar.setAttribute("aria-label", "Limpar atalho de apertar para falar");
+            limpar.title = "Limpar atalho";
+            limpar.style.cssText = "flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:inherit;font:inherit;font-size:14px;line-height:1;cursor:pointer";
+            limpar.addEventListener("click", function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                teclaAtual = "";
+                desenhar(caixa);
+                enviar("");
+            });
+            caixa.appendChild(limpar);
+        }
+    }
+    function capturar(caixa) {
+        if (capturando) return;
+        capturando = true;
+        desenhar(caixa);
+        function fim(e) {
+            var nome = nomeTecla(e);
+            if (!nome) return;
+            e.preventDefault();
+            e.stopPropagation();
+            document.removeEventListener("keydown", fim, true);
+            document.removeEventListener("mousedown", fim, true);
+            capturando = false;
+            teclaAtual = nome;
+            desenhar(caixa);
+            enviar(nome);
+        }
+        document.addEventListener("keydown", fim, true);
+        document.addEventListener("mousedown", fim, true);
+    }
+    function criar() {
+        var caixa = document.createElement("div");
+        caixa.setAttribute("data-nn-ptt-caixa", "1");
+        caixa.setAttribute("role", "button");
+        caixa.tabIndex = 0;
+        caixa.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            capturar(caixa);
+        });
+        caixa.addEventListener("keydown", function (ev) { ev.stopPropagation(); });
+        desenhar(caixa);
+        return caixa;
+    }
+    function varrer() {
+        var existente = document.querySelector('[data-nn-ptt-caixa]');
+        if (existente) { desenhar(existente); return; }
+        var rotulo = folhaCom("apertar para falar");
+        if (!rotulo) return;
+        var caixa = rotulo;
+        for (var n = 0; caixa && n < 6; n++, caixa = caixa.parentElement) {
+            var qtd = caixa.querySelectorAll("button, [role='button']").length;
+            if (qtd >= 2) break;
+        }
+        if (!caixa) return;
+        var cabecalho = folhaCom("vale sempre");
+        var alvo = null;
+        var botoes = Array.prototype.slice.call(caixa.querySelectorAll("button, [role='button']"));
+        if (cabecalho) {
+            var rc = cabecalho.getBoundingClientRect();
+            for (var i = 0; i < botoes.length; i++) {
+                var r = botoes[i].getBoundingClientRect();
+                if (r.left < rc.right && r.right > rc.left) { alvo = botoes[i]; break; }
+            }
+        }
+        if (!alvo && botoes.length) alvo = botoes[botoes.length - 1];
+        if (!alvo) return;
+        // O botão nativo do React fica oculto: quem responde ao clique é a nossa caixinha,
+        // sem listeners conflitantes do app.
+        alvo.disabled = false;
+        alvo.removeAttribute("disabled");
+        alvo.setAttribute("aria-disabled", "false");
+        alvo.style.display = "none";
+        alvo.setAttribute("data-nn-ptt-oculto", "1");
+        var nossa = criar();
+        if (alvo.parentNode) alvo.parentNode.insertBefore(nossa, alvo.nextSibling);
+    }
+    window.__neutronAtalhosPtt = {
+        varrer: varrer,
+        definir: function (t) {
+            teclaAtual = typeof t === "string" ? t : "";
+            var c = document.querySelector('[data-nn-ptt-caixa]');
+            if (c) desenhar(c);
+        },
+    };
+    varrer();
+    var agendado = false;
+    var obs = new MutationObserver(function () {
+        if (agendado) return;
+        agendado = true;
+        neutronAgendarTrabalho(function () { agendado = false; varrer(); });
+    });
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+}
+// Remove a tarja escura atrás dos títulos das telas de Configurações e da barra superior.
+function neutronLimparTitulosConfig() {
+    var titulos = new Set(["Trivo", "Meu perfil", "Conta e segurança", "Central da Família", "Lume", "Impulsos", "Presentes", "Aparência", "Editar temas", "Voz e vídeo", "Avisos", "Modo streamer", "Atalhos", "Inicialização e atualizações", "Apps", "Sobre o Trivo"]);
+    var candidatos = document.querySelectorAll("h1, h2, h3, div, span, p");
+    function visivel(el) {
+        if (!el.getClientRects) return true;
+        if (!el.getClientRects().length) return false;
+        var cs = getComputedStyle(el);
+        return cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity || "1") > 0;
+    }
+    function limpar(el) {
+        el.style.setProperty("background", "transparent", "important");
+        el.style.setProperty("background-color", "transparent", "important");
+    }
+    for (var i = 0; i < candidatos.length; i++) {
+        var el = candidatos[i];
+        if (el.closest("button, a")) continue;
+        if (el.childNodes.length > 2) continue;
+        if (!titulos.has((el.textContent || "").trim())) continue;
+        if (!visivel(el)) continue;
+        limpar(el);
+        var pai = el.parentElement;
+        if (!pai || pai === document.body || pai === document.documentElement) continue;
+        if (pai.children.length > 2) continue;
+        var r = pai.getBoundingClientRect ? pai.getBoundingClientRect() : null;
+        // Não apaga o fundo da barra inteira (só a caixinha colada atrás do título).
+        if (r && r.width >= window.innerWidth * 0.98 && r.height >= 24) continue;
+        limpar(pai);
+    }
+}
+// Reorganiza as abas superiores por arrastar/soltar, como num navegador.
+function neutronAbasArrastaveis() {
+    var EST = window.__neutronAbas;
+    if (!EST) EST = window.__neutronAbas = { barra: null, abaArrastada: null, alvo: null, depois: false };
+    function rect(el) { return el && el.getBoundingClientRect ? el.getBoundingClientRect() : null; }
+    function rotulo(el) { return ((el.getAttribute && ((el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || ""))) || "").toLowerCase(); }
+    function ehFixoBorda(el) {
+        var t = (el.textContent || "").replace(/\s+/g, " ").trim();
+        var l = rotulo(el);
+        if (/^[🏠+×xv▾🔔]$/i.test(t)) return true;
+        if (t.length <= 2 && /(home|in[íi]cio|adicionar|nova|mais|notifica|sino|menu|op[çc][õo]es)/i.test(l)) return true;
+        var r = rect(el);
+        return !!(r && r.width <= 34 && t.length <= 2);
+    }
+    function filhoAba(el) {
+        if (!el || el.nodeType !== 1) return false;
+        var r = rect(el);
+        if (!r || !r.width || r.height < 20 || r.height > 60 || r.top > 150) return false;
+        if (el.closest && el.closest('button[aria-label*="fechar" i], [title*="fechar" i], [aria-label*="close" i]')) return false;
+        if (ehFixoBorda(el)) return false;
+        return !!(el.textContent || "").trim();
+    }
+    function abasDaBarra(barra) {
+        if (!barra) return [];
+        var abas = Array.prototype.slice.call(barra.children).filter(filhoAba);
+        if (abas.length < 2) return [];
+        var topo = rect(abas[0]).top;
+        return abas.filter(function (a) { var r = rect(a); return r && Math.abs(r.top - topo) <= 8; });
+    }
+    function detectar() {
+        var todos = document.querySelectorAll('[role="tablist"], [class*="tab" i], [class*="aba" i], nav, ul, div');
+        var melhor = null;
+        for (var i = 0; i < todos.length; i++) {
+            var el = todos[i];
+            if (el.closest && el.closest('[data-neutron-menu], [data-neutron-temas], [data-neutron-cartao], [data-neutron-aba], [role="dialog"], [class*="settings" i], [class*="config" i], button, a')) continue;
+            var r = rect(el);
+            if (!r || r.top > 150 || r.width < window.innerWidth * 0.35 || r.height < 24 || r.height > 60) continue;
+            try {
+                var cs = getComputedStyle(el);
+                if ((cs.webkitAppRegion || cs.getPropertyValue("-webkit-app-region") || "") === "drag") continue;
+            } catch (e) { }
+            var abas = abasDaBarra(el);
+            if (abas.length < 2) continue;
+            var pontos = abas.length * 100000 + r.width;
+            if (!melhor || pontos > melhor.pontos) melhor = { barra: el, abas: abas, pontos: pontos };
+        }
+        return melhor;
+    }
+    function textos(aba) {
+        var saida = [];
+        var nos = aba.querySelectorAll("span, div, p, strong, b");
+        for (var i = 0; i < nos.length; i++) {
+            var el = nos[i];
+            if (el.closest && el.closest("button")) continue;
+            if (el.children.length) continue;
+            var t = (el.textContent || "").replace(/\s+/g, " ").trim();
+            if (t && saida.indexOf(t) === -1) saida.push(t);
+        }
+        if (!saida.length) {
+            var t2 = (aba.textContent || "").replace(/[×x]\s*$/i, "").replace(/\s+/g, " ").trim();
+            if (t2) saida.push(t2);
+        }
+        return saida;
+    }
+    function chaveDe(aba) {
+        var t = textos(aba);
+        return (t[0] || "") + "|" + (t[1] || "");
+    }
+    function lerOrdem() {
+        try { var v = JSON.parse(localStorage.getItem("nn-ordem-abas") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+    }
+    function salvarOrdem(abas) {
+        try { localStorage.setItem("nn-ordem-abas", JSON.stringify(abas.map(chaveDe))); } catch (e) { }
+    }
+    function garantirEstilo() {
+        if (document.getElementById("nn-estilo-abas")) return;
+        var s = document.createElement("style");
+        s.id = "nn-estilo-abas";
+        s.textContent = ".nn-aba-antes{box-shadow:inset 3px 0 0 0 var(--nn-destaque,#b49cff)!important}.nn-aba-depois{box-shadow:inset -3px 0 0 0 var(--nn-destaque,#b49cff)!important}.nn-aba-arrastando{opacity:.55!important}";
+        (document.head || document.documentElement).appendChild(s);
+    }
+    function limparIndicadores(barra) {
+        var marcas = barra.querySelectorAll(".nn-aba-antes, .nn-aba-depois");
+        for (var i = 0; i < marcas.length; i++) marcas[i].classList.remove("nn-aba-antes", "nn-aba-depois");
+    }
+    function aplicarOrdem(barra, abas) {
+        var ordem = lerOrdem();
+        if (!ordem.length || abas.length < 2) return;
+        var ordenadas = abas.slice().sort(function (a, b) {
+            var ia = ordem.indexOf(chaveDe(a)), ib = ordem.indexOf(chaveDe(b));
+            if (ia === -1) ia = Number.MAX_SAFE_INTEGER;
+            if (ib === -1) ib = Number.MAX_SAFE_INTEGER;
+            return ia - ib;
+        });
+        var igual = true;
+        for (var i = 0; i < abas.length; i++) if (ordenadas[i] !== abas[i]) { igual = false; break; }
+        if (igual) return;
+        var marcador = document.createComment("nn-ordem-abas");
+        barra.insertBefore(marcador, abas[0]);
+        for (var j = 0; j < ordenadas.length; j++) barra.insertBefore(ordenadas[j], marcador);
+        if (marcador.parentNode) marcador.parentNode.removeChild(marcador);
+    }
+    function configurar(aba, barra) {
+        aba.draggable = true;
+        aba.style.cursor = "grab";
+        if (aba.getAttribute("data-nn-aba-drag") === "1") return;
+        aba.setAttribute("data-nn-aba-drag", "1");
+        aba.addEventListener("dragstart", function (e) {
+            var b = e.target && e.target.closest ? e.target.closest("button") : null;
+            if (b && b !== aba) { e.preventDefault(); return; }
+            EST.abaArrastada = aba;
+            EST.alvo = null;
+            aba.classList.add("nn-aba-arrastando");
+            aba.style.cursor = "grabbing";
+            try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", chaveDe(aba)); } catch (err) { }
+        });
+        aba.addEventListener("dragover", function (e) {
+            if (!EST.abaArrastada || EST.abaArrastada === aba) return;
+            e.preventDefault();
+            try { e.dataTransfer.dropEffect = "move"; } catch (err) { }
+            var r = rect(aba);
+            var depois = !!(r && (e.clientX || 0) > r.left + r.width / 2);
+            limparIndicadores(barra);
+            aba.classList.add(depois ? "nn-aba-depois" : "nn-aba-antes");
+            EST.alvo = aba;
+            EST.depois = depois;
+        });
+        aba.addEventListener("dragleave", function (e) {
+            if (e.relatedTarget && aba.contains(e.relatedTarget)) return;
+            aba.classList.remove("nn-aba-antes", "nn-aba-depois");
+        });
+        aba.addEventListener("drop", function (e) {
+            if (!EST.abaArrastada) return;
+            e.preventDefault();
+            var alvo = EST.alvo || aba;
+            if (alvo && alvo !== EST.abaArrastada && alvo.parentNode) {
+                alvo.parentNode.insertBefore(EST.abaArrastada, EST.depois ? alvo.nextSibling : alvo);
+                salvarOrdem(abasDaBarra(alvo.parentNode));
+            }
+            limparIndicadores(barra);
+            EST.alvo = null;
+        });
+        aba.addEventListener("dragend", function () {
+            aba.classList.remove("nn-aba-arrastando");
+            aba.style.cursor = "grab";
+            limparIndicadores(barra);
+            if (EST.abaArrastada) salvarOrdem(abasDaBarra(barra));
+            EST.abaArrastada = null;
+            EST.alvo = null;
+        });
+    }
+    var achado = null;
+    if (EST.barra && document.contains(EST.barra)) {
+        var atuais = abasDaBarra(EST.barra);
+        if (atuais.length >= 2) achado = { barra: EST.barra, abas: atuais };
+    }
+    if (!achado) {
+        achado = detectar();
+        EST.barra = achado ? achado.barra : null;
+    }
+    if (!achado) return;
+    garantirEstilo();
+    if (!EST.abaArrastada) aplicarOrdem(achado.barra, achado.abas);
+    var abas = abasDaBarra(achado.barra);
+    for (var i = 0; i < abas.length; i++) configurar(abas[i], achado.barra);
 }
 function neutronChatMidia() {
     if (window.__neutronChatMidia) { window.__neutronChatMidia.varrer(); return; }
@@ -1555,7 +2665,57 @@ function neutronChatMidia() {
             for (var j = 0; j < textos.length; j++) processarTexto(textos[j]);
         } finally { processando = false; }
         criarAnexo();
+        neutronLimparCanais();
+        neutronMelhorarIconesCall();
+        neutronPintarBarraTitulo();
+        neutronLimparTitulosConfig();
+        neutronAbasArrastaveis();
     }
+    function textoDoCampo(campo) {
+        return campo.isContentEditable ? (campo.textContent || "") : (campo.value || "");
+    }
+    function limparCampo(campo) {
+        if (campo.isContentEditable) {
+            campo.textContent = "";
+        } else {
+            try {
+                var proto = campo.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                var desc = Object.getOwnPropertyDescriptor(proto, "value");
+                if (desc && desc.set) desc.set.call(campo, "");
+                else campo.value = "";
+            } catch (e) { campo.value = ""; }
+        }
+        campo.dispatchEvent(new Event("input", { bubbles: true }));
+        campo.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function enviarTextoLongo(campo, texto) {
+        var arquivo = new File([texto], "mensagem.txt", { type: "text/plain;charset=utf-8" });
+        limparCampo(campo);
+        status("Texto longo enviado como mensagem.txt");
+        enviarArquivo(arquivo, campo);
+    }
+    // Enter sem Shift em texto com mais de 2000 caracteres: o servidor recusaria, então vira mensagem.txt.
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        var campo = acharCampo();
+        if (!campo || !(campo === e.target || (campo.contains && campo.contains(e.target)))) return;
+        var texto = textoDoCampo(campo);
+        if (texto.length <= 2000) return;
+        e.preventDefault();
+        e.stopPropagation();
+        enviarTextoLongo(campo, texto);
+    }, true);
+    document.addEventListener("click", function (e) {
+        var alvo = e.target && e.target.closest ? e.target.closest('button[type="submit"], button[aria-label*="nviar" i], button[title*="nviar" i]') : null;
+        if (!alvo) return;
+        var campo = acharCampo();
+        if (!campo) return;
+        var texto = textoDoCampo(campo);
+        if (texto.length <= 2000) return;
+        e.preventDefault();
+        e.stopPropagation();
+        enviarTextoLongo(campo, texto);
+    }, true);
     document.addEventListener("paste", function (e) {
         var itens = e.clipboardData && e.clipboardData.items;
         if (!itens) return;
@@ -1590,7 +2750,7 @@ function neutronChatMidia() {
     var obs = new MutationObserver(function () {
         if (agendado) return;
         agendado = true;
-        requestAnimationFrame(function () { agendado = false; varrer(); });
+        neutronAgendarTrabalho(function () { agendado = false; varrer(); });
     });
     obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
     window.__neutronChatMidia = { varrer: varrer, receberUpload: receberUpload };
@@ -1667,12 +2827,13 @@ function neutronMenu(cfgInicial) {
         if (!refs) return;
         refs.tema.setAttribute("aria-checked", cfg.ativo ? "true" : "false");
         refs.anim.setAttribute("aria-checked", cfg.animacoes !== false ? "true" : "false");
+        refs.telaCheia.setAttribute("aria-checked", cfg.configTelaCheia === true ? "true" : "false");
         if (document.activeElement !== refs.fundo) refs.fundo.value = cfg.fundo || "";
         if (refs.video && document.activeElement !== refs.video) refs.video.value = cfg.video || "";
         var pct = Math.round((typeof cfg.escurecer === "number" ? cfg.escurecer : 0.4) * 100);
         refs.escurecer.value = String(pct);
         refs.escurecerTexto.textContent = pct + "%";
-        refs.cor.value = cfg.cor || COR_PADRAO;
+        refs.cor.value = cfg.cor || cfg.destaque || COR_PADRAO;
         pintarModo();
     }
     function enviar(parcial) {
@@ -1680,6 +2841,12 @@ function neutronMenu(cfgInicial) {
         for (var k in parcial) if (Object.prototype.hasOwnProperty.call(parcial, k)) cfg[k] = parcial[k];
         modoFundo = "";
         sincronizar();
+        // aplica o vídeo (ou remove) na hora, sem esperar outra interação;
+        // caminhos locais esperam o data: URL preparado pelo processo principal.
+        try {
+            if (!cfg.video || /^(https|data|blob):/i.test(cfg.video))
+                neutronVideoFundo(cfg);
+        } catch (e) { }
     }
     function linha(titulo, desc, controle) {
         var l = el("div", "nn-menu-linha");
@@ -1715,6 +2882,24 @@ function neutronMenu(cfgInicial) {
     }
     function validoHttps(v) {
         try { return new URL(v).protocol === "https:"; } catch (e) { return false; }
+    }
+    function validoFundo(v) {
+        if (/^data:image\//i.test(v)) return true;
+        try {
+            var u = new URL(v);
+            return u.protocol === "https:" || u.protocol === "file:" || (u.protocol === "neutron:" && u.hostname === "midia");
+        } catch (e) { return false; }
+    }
+    function caminhoDoArquivo(arquivo) {
+        try {
+            if (window.__neutronGetPathForFile) return window.__neutronGetPathForFile(arquivo);
+            if (window.electronAPI && window.electronAPI.getPathForFile) return window.electronAPI.getPathForFile(arquivo);
+            if (typeof require === "function") {
+                var el = require("electron");
+                if (el && el.webUtils && el.webUtils.getPathForFile) return el.webUtils.getPathForFile(arquivo);
+            }
+        } catch (e) { }
+        return "";
     }
     function acharCaixaTema() {
         var itens = document.querySelectorAll('button, [role="radio"], [role="button"], label, a, li, [tabindex]');
@@ -1772,15 +2957,17 @@ function neutronMenu(cfgInicial) {
         corpo.appendChild(linha("Tema Neutron Nova", "Liga ou desliga o tema roxo (atalho: Ctrl+Shift+N).", r.tema));
         r.anim = chave("animacoes");
         corpo.appendChild(linha("Animações", "Engrenagem que gira, botões de áudio no hover, menus suaves.", r.anim));
+        r.telaCheia = chave("configTelaCheia");
+        corpo.appendChild(linha("Configurações em tela cheia", "Desligado: janela flutuante centralizada. Ligado: ocupa a janela inteira.", r.telaCheia));
         var secaoFundo = el("div", "nn-fundo");
         secaoFundo.appendChild(el("div", "nn-menu-tit", "Plano de fundo"));
         var cartoesFundo = el("div", "nn-fundo-cartoes");
         r.modoFundo = {};
         r.gavetas = {};
         var modosFundo = [
-            { id: "cor", titulo: "Cor sólida", desc: "Usa a cor de fundo do preset" },
-            { id: "imagem", titulo: "Imagem / GIF", desc: "Link direto HTTPS" },
-            { id: "video", titulo: "Vídeo em loop", desc: "MP4 ou WebM (até 30s)" }
+            { id: "cor", titulo: "Cor sólida", desc: "Usa apenas a cor de fundo do tema selecionado (sem imagem ou vídeo)." },
+            { id: "imagem", titulo: "Imagem / GIF", desc: "Do PC ou link direto" },
+            { id: "video", titulo: "Vídeo em loop", desc: "MP4/WebM curto, até 30s" }
         ];
         modosFundo.forEach(function (m) {
             var c = el("button", "nn-fundo-cartao");
@@ -1797,29 +2984,78 @@ function neutronMenu(cfgInicial) {
         secaoFundo.appendChild(cartoesFundo);
 
         var gavetaCor = el("div", "nn-fundo-gaveta");
-        gavetaCor.appendChild(el("div", "nn-menu-desc", "A cor de fundo vem do preset ativo. Escolha outra cor em Editar temas."));
+        gavetaCor.appendChild(el("div", "nn-menu-desc", "Usa apenas a cor de fundo do tema selecionado (sem imagem ou vídeo)."));
         r.gavetas.cor = gavetaCor;
         secaoFundo.appendChild(gavetaCor);
 
         var gavetaImagem = el("div", "nn-fundo-gaveta");
+        gavetaImagem.appendChild(el("div", "nn-menu-desc", "Escolha uma imagem ou GIF animado do seu PC ou cole um link direto (https://...)."));
         r.fundo = el("input", "nn-menu-campo");
         r.fundo.type = "text";
-        r.fundo.placeholder = "https://...  (imagem ou .gif)";
+        r.fundo.placeholder = "Cole o link da imagem/GIF aqui...";
         r.fundo.setAttribute("spellcheck", "false");
         r.fundo.setAttribute("autocomplete", "off");
         semVazar(r.fundo);
         var aviso = el("div", "nn-menu-aviso");
+        aviso.setAttribute("data-nn-fundo-status", "imagem");
         function aplicarFundo() {
             var v = r.fundo.value.trim();
-            if (!validoHttps(v)) { aviso.textContent = "Cole um link que comece com https://"; return; }
-            aviso.textContent = "Aplicando... a página pode recarregar.";
+            if (!validoFundo(v)) { aviso.textContent = "Escolha um arquivo do PC ou cole um link https:// válido."; return; }
+            if (/^https:/i.test(v)) {
+                aviso.textContent = "Conferindo a imagem...";
+                var teste = new Image();
+                teste.onload = function () {
+                    aviso.textContent = "Aplicando...";
+                    enviar({ fundo: v, video: "", tipoFundo: "imagem" });
+                };
+                teste.onerror = function () {
+                    aviso.textContent = "Não consegui carregar essa imagem (link inválido, bloqueado ou fora do ar).";
+                };
+                teste.src = v;
+                return;
+            }
+            aviso.textContent = "Aplicando...";
             enviar({ fundo: v, video: "", tipoFundo: "imagem" });
         }
+        function escolherImagem() {
+            var entrada = document.createElement("input");
+            entrada.type = "file";
+            entrada.accept = ".png,.jpg,.jpeg,.webp,.gif";
+            entrada.onchange = function () {
+                var arquivo = entrada.files && entrada.files[0];
+                if (!arquivo) return;
+                var ext = (arquivo.name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+                if (!/^\.(png|jpe?g|webp|gif)$/.test(ext)) { aviso.textContent = "Use PNG, JPG, WEBP ou GIF."; return; }
+                if (arquivo.size > 25 * 1024 * 1024) { aviso.textContent = "A imagem deve ter no máximo 25 MB."; return; }
+                aviso.textContent = "Salvando...";
+                var caminho = caminhoDoArquivo(arquivo);
+                if (caminho) {
+                    try { console.log("__NEUTRON__:copiar-midia:" + JSON.stringify({ nome: arquivo.name, caminho: caminho })); } catch (e) { }
+                    return;
+                }
+                var leitor = new FileReader();
+                leitor.onload = function () {
+                    var dados = String(leitor.result || "").split(",")[1] || "";
+                    try { console.log("__NEUTRON__:salvar-midia:" + JSON.stringify({ nome: arquivo.name, dados: dados })); } catch (e) { }
+                };
+                leitor.readAsDataURL(arquivo);
+            };
+            entrada.click();
+        }
+        window.__neutronMidiaLocal = {
+            receber: function (url, erro) {
+                if (!url) { aviso.textContent = erro || "Não consegui salvar a imagem."; return; }
+                r.fundo.value = url;
+                aviso.textContent = "Aplicando...";
+                enviar({ fundo: url, video: "", tipoFundo: "imagem" });
+            },
+        };
         r.fundo.addEventListener("keydown", function (e) { if (e.key === "Enter") aplicarFundo(); });
         var linhaImagem = el("div", "nn-fundo-linha");
         linhaImagem.appendChild(r.fundo);
         var acoesImagem = el("div", "nn-menu-acoes nn-fundo-acoes");
-        acoesImagem.appendChild(botao("Aplicar", aplicarFundo));
+        acoesImagem.appendChild(botao("Escolher do PC", escolherImagem));
+        acoesImagem.appendChild(botao("Aplicar link", aplicarFundo));
         var btnRemoverImagem = botao("Remover", function () { r.fundo.value = ""; aviso.textContent = ""; enviar({ fundo: "", tipoFundo: "imagem" }); });
         btnRemoverImagem.className += " nn-destrutivo";
         acoesImagem.appendChild(btnRemoverImagem);
@@ -1830,14 +3066,16 @@ function neutronMenu(cfgInicial) {
         secaoFundo.appendChild(gavetaImagem);
 
         var gavetaVideo = el("div", "nn-fundo-gaveta");
+        gavetaVideo.appendChild(el("div", "nn-menu-desc", "Escolha um vídeo MP4/WebM curto (até 30s) do seu PC ou cole um link direto."));
         r.video = el("input", "nn-menu-campo");
         r.video.type = "text";
-        r.video.placeholder = "https://...  (.mp4 ou .webm)";
+        r.video.placeholder = "Cole o link do vídeo (.mp4/.webm) aqui...";
         r.video.setAttribute("spellcheck", "false");
         r.video.setAttribute("autocomplete", "off");
         semVazar(r.video);
         var avisoVideo = el("div", "nn-menu-aviso");
         avisoVideo.setAttribute("data-nn-video-aviso", "1");
+        avisoVideo.setAttribute("data-nn-fundo-status", "video");
         function duracaoOk(url, aoOk, aoErro) {
             var teste = document.createElement("video");
             teste.preload = "metadata";
@@ -1853,11 +3091,11 @@ function neutronMenu(cfgInicial) {
             if (!validoHttps(v)) { avisoVideo.textContent = "Cole um link https:// de .mp4 ou .webm."; return; }
             avisoVideo.textContent = "Validando duração...";
             duracaoOk(v, function () {
-                enviar({ video: v, tipoFundo: "video" });
+                enviar({ video: v, fundo: "", tipoFundo: "video" });
                 avisoVideo.textContent = "Aplicando...";
             }, function (tipo, msg) {
                 if (tipo === "carregar") {
-                    enviar({ video: v, tipoFundo: "video" });
+                    enviar({ video: v, fundo: "", tipoFundo: "video" });
                     avisoVideo.textContent = "Aplicando...";
                 } else {
                     avisoVideo.textContent = msg;
@@ -1868,11 +3106,11 @@ function neutronMenu(cfgInicial) {
         var linhaVideo = el("div", "nn-fundo-linha");
         linhaVideo.appendChild(r.video);
         var acoesVideo = el("div", "nn-menu-acoes nn-fundo-acoes");
-        acoesVideo.appendChild(botao("Aplicar", aplicarVideo));
-        acoesVideo.appendChild(botao("Arquivo", function () {
+        acoesVideo.appendChild(botao("Aplicar link", aplicarVideo));
+        acoesVideo.appendChild(botao("Escolher do PC", function () {
             var entrada = document.createElement("input");
             entrada.type = "file";
-            entrada.accept = "video/mp4,video/webm";
+            entrada.accept = ".mp4,.webm";
             entrada.onchange = function () {
                 var arquivo = entrada.files && entrada.files[0];
                 if (!arquivo) return;
@@ -1925,9 +3163,9 @@ function neutronMenu(cfgInicial) {
         var g3 = el("div", "nn-menu-acoes");
         r.cor = el("input", "nn-menu-cor");
         r.cor.type = "color";
-        r.cor.addEventListener("change", function () { enviar({ cor: r.cor.value }); });
+        r.cor.addEventListener("change", function () { enviar({ cor: r.cor.value, destaque: r.cor.value }); });
         g3.appendChild(r.cor);
-        g3.appendChild(botao("Restaurar", function () { enviar({ cor: "" }); }));
+        g3.appendChild(botao("Restaurar", function () { enviar({ cor: "", destaque: "" }); }));
         corpo.appendChild(linha("Cor de destaque", "Botões, seleção e linhas. Restaurar volta ao roxo.", g3));
         novo.appendChild(corpo);
         var alvo = document.querySelector("[data-neutron-custom]") || a.caixa;
@@ -1969,6 +3207,18 @@ var estado = { ativo: !!ativoInicial, presets: Array.isArray(presetsLista) ? pre
     function ehPresetEmbutido(nome) {
         return estado.embutidos.some(function (p) { return p && p.nome === nome; });
     }
+    function sincronizarPresets(parcial) {
+        if (parcial && Array.isArray(parcial.presets)) estado.presets = parcial.presets;
+        if (parcial && Array.isArray(parcial.embutidos)) estado.embutidos = parcial.embutidos;
+        if (parcial && typeof parcial.presetAtivo === "string") estado.presetAtivo = parcial.presetAtivo;
+        window.__neutronPresets = estado.presets;
+        window.__neutronPresetsEmbutidos = estado.embutidos;
+        window.__neutronPresetAtivo = estado.presetAtivo;
+        var detalhe = { presets: estado.presets, embutidos: estado.embutidos, presetAtivo: estado.presetAtivo };
+        try { window.dispatchEvent(new CustomEvent("nn-presets-atualizados", { detail: detalhe })); } catch (e) { }
+        return detalhe;
+    }
+    window.__neutronSincronizarPresets = sincronizarPresets;
 
     function avisar(msg) {
         try { console.log(PREFIXO + msg); } catch (e) { }
@@ -2250,9 +3500,10 @@ marcarAtivo(copia, estado.ativo && estado.presetAtivo === nomePreset);
 if (nomePreset !== "neutron-nova" && !ehPresetEmbutido(nomePreset)) {
 var excluir = criarBotaoExcluir(function () {
 try { console.log("__NEUTRON__:excluir-preset:" + JSON.stringify({ nome: nomePreset })); } catch (err) { }
-if (copia.parentNode) copia.parentNode.removeChild(copia);
-if (window.__neutronTemasLista) window.__neutronTemasLista();
-if (estado.presetAtivo === nomePreset) {
+var eraAtivo = estado.presetAtivo === nomePreset;
+var restantes = estado.presets.filter(function (p) { return p && p.nome !== nomePreset; });
+sincronizarPresets({ presets: restantes, presetAtivo: eraAtivo ? "neutron-nova" : estado.presetAtivo });
+if (eraAtivo) {
 definir(true, null, "neutron-nova");
 try { console.log("__NEUTRON__:cfg:" + JSON.stringify({ presetAtivo: "neutron-nova" })); } catch (err) { }
 }
@@ -2272,7 +3523,7 @@ var cam = previa ? caminho(cartao, previa) : null;
 var destino = criarSecaoCustom(achado);
 destino.appendChild(criarCartao(cartao, previa, cam, "Neutron Nova", "Roxo com imagem de fundo e vidro fosco.", "neutron-nova", { fundo: "#0c0818", principal: "#603ecf", destaque: "#b49cff", texto: "#f1ecff" }));
 var vistos = {};
-var lista = estado.presets.concat(estado.embutidos);
+var lista = estado.embutidos.concat(estado.presets);
 for (var i = 0; i < lista.length; i++) {
 var pr = lista[i];
 var nomeNorm = pr && pr.nome ? String(pr.nome).toLowerCase() : "";
@@ -2282,6 +3533,20 @@ destino.appendChild(criarCartao(cartao, previa, cam, pr.nome, ehPresetEmbutido(p
 }
 definir(estado.ativo, estado.presets, estado.presetAtivo);
 }
+function redesenharCartoes() {
+var cards = document.querySelectorAll("[data-neutron-cartao]");
+for (var i = 0; i < cards.length; i++) if (cards[i].parentNode) cards[i].parentNode.removeChild(cards[i]);
+injetar();
+}
+window.addEventListener("nn-presets-atualizados", function (e) {
+var d = e && e.detail ? e.detail : {};
+var mudouLista = Array.isArray(d.presets) || Array.isArray(d.embutidos);
+if (Array.isArray(d.presets)) estado.presets = d.presets;
+if (Array.isArray(d.embutidos)) estado.embutidos = d.embutidos;
+if (typeof d.presetAtivo === "string") estado.presetAtivo = d.presetAtivo;
+if (mudouLista) redesenharCartoes();
+else definir(estado.ativo, estado.presets, estado.presetAtivo);
+});
 document.addEventListener("click", function (e) {
 if (e.target && e.target.closest && e.target.closest("[data-nn-excluir]")) return;
 var alvo = e.target && e.target.closest ? e.target.closest("[data-neutron-cartao]") : null;
@@ -2290,6 +3555,7 @@ e.preventDefault();
 e.stopPropagation();
 var nome = alvo.getAttribute("data-neutron-preset") || "neutron-nova";
 definir(true, null, nome);
+sincronizarPresets({ presetAtivo: nome });
 avisar("ligar");
 avisar("cfg:" + JSON.stringify({ presetAtivo: nome }));
 if (nome === "neutron-nova") {
@@ -2347,7 +3613,9 @@ obs.observe(document.body || document.documentElement, { childList: true, subtre
       removerPreset: function (nome) {
           var el = document.querySelector('[data-neutron-preset="' + nome + '"]');
           if (el) el.remove();
-          definir(estado.ativo, null, "neutron-nova");
+          estado.presets = estado.presets.filter(function (p) { return p && p.nome !== nome; });
+          if (estado.presetAtivo === nome) estado.presetAtivo = "neutron-nova";
+          definir(estado.ativo, estado.presets, estado.presetAtivo);
       },
       dump: function () {
           var a = achaCartaoBrasa();
@@ -2363,8 +3631,8 @@ const urlVideo = NEUTRON.videoSeguro();
 const CATBOX = ["https://catbox.moe", "https://files.catbox.moe", "https://litterbox.catbox.moe"];
 const GITHUB = ["https://githubusercontent.com", "https://raw.githubusercontent.com"];
 const extras = {
-"img-src": ["data:", ...(url ? [url.origin] : []), "blob:", ...CATBOX, ...GITHUB],
-"media-src": ["'self'", "data:", "blob:", "file:", ...CATBOX, ...GITHUB, ...(urlVideo ? [urlVideo.origin] : [])],
+"img-src": ["data:", ...(url && url.origin && url.origin !== "null" ? [url.origin] : []), "blob:", ...CATBOX, ...GITHUB, "neutron:", "file:"],
+"media-src": ["'self'", "data:", "blob:", "file:", ...CATBOX, ...GITHUB, ...(urlVideo ? [urlVideo.origin] : []), "neutron:"],
 "connect-src": [...CATBOX],
 "font-src": ["https://fonts.gstatic.com"],
 "style-src": ["https://fonts.googleapis.com"],

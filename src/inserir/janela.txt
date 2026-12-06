@@ -5,6 +5,49 @@
         let chaveAnim = null;
         let contadorEsqueleto = 0;
         const uploads = new Map();
+        const nn_url = require("node:url");
+        const mimeMidia = (nome) => ({
+            ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+            ".mp4": "video/mp4", ".webm": "video/webm",
+        }[nn_path.extname(String(nome || "")).toLowerCase()] || "application/octet-stream");
+        // Protocolo local de reserva para mídias antigas salvas em %APPDATA%/Trivo/temas/midia.
+        // Imagens/GIFs e vídeos novos são entregues como data: URL, que não depende de
+        // registerSchemesAsPrivileged antes do app.ready nem do protocolo customizado.
+        const protocoloMidia = (janela.webContents.session && janela.webContents.session.protocol) ||
+            (nn_electron.session && nn_electron.session.defaultSession && nn_electron.session.defaultSession.protocol) || nn_electron.protocol;
+        if (protocoloMidia && typeof protocoloMidia.handle === "function" && !NEUTRON._protocoloMidia) {
+            NEUTRON._protocoloMidia = true;
+            try {
+                protocoloMidia.handle("neutron", async (pedido) => {
+                    try {
+                        const u = new URL(pedido.url);
+                        if (u.hostname !== "midia")
+                            return new Response("", { status: 404 });
+                        const nome = nn_path.basename(decodeURIComponent(u.pathname));
+                        if (!/^[a-zA-Z0-9._-]+$/.test(nome))
+                            return new Response("", { status: 404 });
+                        const caminho = nn_path.join(NEUTRON.arquivo("midia"), nome);
+                        if (!nn_fs.existsSync(caminho))
+                            return new Response("", { status: 404 });
+                        const tipo = mimeMidia(caminho);
+                        if (nn_electron.net && typeof nn_electron.net.fetch === "function") {
+                            try {
+                                const resposta = await nn_electron.net.fetch(nn_url.pathToFileURL(caminho).toString());
+                                const cabecalhos = new Headers(resposta.headers);
+                                cabecalhos.set("content-type", tipo);
+                                return new Response(resposta.body, { status: resposta.status, headers: cabecalhos });
+                            }
+                            catch { /* cai no arquivo lido direto */ }
+                        }
+                        return new Response(nn_fs.readFileSync(caminho), { headers: { "content-type": tipo } });
+                    }
+                    catch {
+                        return new Response("", { status: 404 });
+                    }
+                });
+            }
+            catch { /* protocolo indisponível nesta versão */ }
+        }
         // Só mexe na página do Trivo. Usa a checagem do próprio app quando existe; se não, cai no domínio.
         const naOrigem = () => {
             if (janela.isDestroyed())
@@ -45,7 +88,8 @@
             if (chaveAnim && !janela.isDestroyed())
                 await janela.webContents.removeInsertedCSS(chaveAnim).catch(() => { });
             if (!janela.isDestroyed())
-                void janela.webContents.executeJavaScript("window.__neutronAnim && window.__neutronAnim.ligar(false)").catch(() => null);
+                void janela.webContents.executeJavaScript("window.__neutronAnim && window.__neutronAnim.ligar(false);" +
+                    "(function(){var s=document.getElementById('neutron-nova-css');if(s)s.textContent='';})();").catch(() => null);
             chavePagina = null;
             chaveBarra = null;
             chaveAnim = null;
@@ -59,6 +103,8 @@
             await janela.webContents.executeJavaScript(NEUTRON.scriptMenu()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptTemas()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptVideo()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptInatividade()).catch(() => null);
+            await janela.webContents.executeJavaScript(NEUTRON.scriptPtt()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptSemLimite()).catch(() => null);
             await janela.webContents.executeJavaScript(NEUTRON.scriptChatMidia()).catch(() => null);
         };
@@ -66,10 +112,155 @@
             if (janela.isDestroyed())
                 return;
             void janela.webContents
-                .executeJavaScript("window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ");" +
+                .executeJavaScript("window.__neutronCfg=" + JSON.stringify(NEUTRON.cfgPagina()) + ";" +
+                "window.__neutronCartao && window.__neutronCartao.ativo(" + (NEUTRON.config().ativo ? "true" : "false") + ");" +
                 "window.__neutronMenu && window.__neutronMenu.atualizar(" + JSON.stringify(NEUTRON.cfgPagina()) + ");" +
+                "window.__neutronTemas && window.__neutronTemas.atualizar({cfg:" + JSON.stringify(NEUTRON.cfgPagina()) + ",preset:" + JSON.stringify(NEUTRON.presetPagina()) + "});" +
                 NEUTRON.scriptVideo())
                 .catch(() => null);
+        };
+        // Atualiza o CSS na hora, sem recarregar a página nem perder a aba aberta.
+        const aplicarCssImediato = () => {
+            if (janela.isDestroyed())
+                return Promise.resolve(null);
+            const js = "(function(){" +
+                "var s=document.getElementById('neutron-nova-css');" +
+                "if(!s){s=document.createElement('style');s.id='neutron-nova-css';(document.head||document.documentElement).appendChild(s);}" +
+                "s.textContent=" + JSON.stringify(NEUTRON.css()) + ";" +
+                NEUTRON.scriptVideo() +
+                "var st=document.querySelectorAll('[data-nn-fundo-status]');" +
+                "for(var i=0;i<st.length;i++){if(/Aplicando|Validando|Salvando/.test(st[i].textContent||''))st[i].textContent='Fundo aplicado!';}" +
+                "})();";
+            return janela.webContents.executeJavaScript(js).catch(() => null);
+        };
+        // ---------- Push-to-Talk global (Windows) ----------
+        let pttProc = null;
+        let pttTecla = "";
+        const vkDeTecla = (t) => {
+            const mapa = { CapsLock: 0x14, RightControl: 0xA3, LeftControl: 0xA2, RightShift: 0xA1, LeftShift: 0xA0, RightAlt: 0xA5, LeftAlt: 0xA4, RightMeta: 0x5C, LeftMeta: 0x5B, Space: 0x20, Tab: 0x09, Enter: 0x0D, Escape: 0x1B, Backspace: 0x08, Delete: 0x2E, Insert: 0x2D, Home: 0x24, End: 0x23, PageUp: 0x21, PageDown: 0x22, ArrowUp: 0x26, ArrowDown: 0x28, ArrowLeft: 0x25, ArrowRight: 0x27, Mouse3: 0x04, Mouse4: 0x05, Mouse5: 0x06 };
+            t = String(t || "");
+            if (mapa[t]) return mapa[t];
+            if (/^F([1-9]|1[0-9]|2[0-4])$/.test(t)) return 0x70 + Number(t.slice(1)) - 1;
+            if (t.length === 1) return t.toUpperCase().charCodeAt(0);
+            return 0;
+        };
+        const pararPttGlobal = () => {
+            if (pttProc) {
+                try { pttProc.kill(); } catch { }
+                pttProc = null;
+            }
+            pttTecla = "";
+        };
+        const pttNaPagina = (ativo) => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents.executeJavaScript("window.__neutronPtt && window.__neutronPtt.aplicar(" + (ativo ? "true" : "false") + ");").catch(() => null);
+        };
+        const iniciarPttGlobal = (tecla) => {
+            const t = String(tecla || "").trim();
+            if (process.platform !== "win32" || !t) {
+                pararPttGlobal();
+                return;
+            }
+            if (pttProc && pttTecla === t)
+                return;
+            pararPttGlobal();
+            const vk = vkDeTecla(t);
+            if (!vk)
+                return;
+            const script = [
+                "$ErrorActionPreference='SilentlyContinue'",
+                "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class NNKey { [DllImport(\"user32.dll\")] public static extern short GetAsyncKeyState(int vKey); }'",
+                "$vk = " + vk,
+                "$down = $false",
+                "while ($true) {",
+                "  $p = ([NNKey]::GetAsyncKeyState($vk) -band 0x8000) -ne 0",
+                "  if ($p -and -not $down) { [Console]::Out.WriteLine('DOWN'); [Console]::Out.Flush(); $down = $true }",
+                "  elseif (-not $p -and $down) { [Console]::Out.WriteLine('UP'); [Console]::Out.Flush(); $down = $false }",
+                "  Start-Sleep -Milliseconds 35",
+                "}",
+            ].join("\n");
+            try {
+                const filho = nn_cp.spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+                pttProc = filho;
+                pttTecla = t;
+                let buffer = "";
+                filho.stdout.on("data", (dados) => {
+                    buffer += dados.toString();
+                    let i;
+                    while ((i = buffer.indexOf("\n")) !== -1) {
+                        const linha = buffer.slice(0, i).trim();
+                        buffer = buffer.slice(i + 1);
+                        if (linha === "DOWN") pttNaPagina(true);
+                        else if (linha === "UP") pttNaPagina(false);
+                    }
+                });
+                filho.on("exit", () => { if (pttProc === filho) { pttProc = null; pttTecla = ""; } });
+                filho.on("error", () => { if (pttProc === filho) { pttProc = null; pttTecla = ""; } });
+            }
+            catch {
+                pttProc = null;
+                pttTecla = "";
+            }
+        };
+        if (typeof janela.on === "function") {
+            janela.on("closed", pararPttGlobal);
+            const marcarInativo = (inativo) => {
+                if (janela.isDestroyed())
+                    return;
+                void janela.webContents.executeJavaScript("document.documentElement.classList.toggle('nn-inativo'," + (inativo ? "true" : "false") + ");window.__neutronInatividade&&window.__neutronInatividade.aplicar();").catch(() => null);
+            };
+            janela.on("blur", () => marcarInativo(true));
+            janela.on("minimize", () => marcarInativo(true));
+            janela.on("focus", () => marcarInativo(false));
+            janela.on("restore", () => marcarInativo(false));
+        }
+        if (nn_electron.app && typeof nn_electron.app.on === "function" && !NEUTRON._pttQuit) {
+            NEUTRON._pttQuit = true;
+            nn_electron.app.on("before-quit", pararPttGlobal);
+        }
+        // Liga/desliga o monitor global conforme a tecla salva.
+        const sincronizarPtt = (tecla) => {
+            const atual = tecla !== undefined ? String(tecla || "") : NEUTRON.config().pttGlobalTecla;
+            if (!atual) { if (pttProc) pttNaPagina(false); pararPttGlobal(); return; }
+            iniciarPttGlobal(atual);
+        };
+        // ---------- fim do Push-to-Talk ----------
+        // Mantém a barra de título nativa (titleBarOverlay) na cor do preset ativo.
+        const atualizarTitleBarOverlay = () => {
+            try {
+                if (!janela || janela.isDestroyed() || typeof janela.setTitleBarOverlay !== "function")
+                    return;
+                const preset = NEUTRON.presetPagina();
+                const claro = !!(nn_electron.nativeTheme && nn_electron.nativeTheme.shouldUseDarkColors === false);
+                const cores = preset[claro ? "claro" : "escuro"] || preset.escuro || {};
+                janela.setTitleBarOverlay({ color: cores.fundo || "#0c0818", symbolColor: cores.texto || "#ffffff" });
+            }
+            catch { /* versão do Electron sem titleBarOverlay */ }
+        };
+        // Plano de fundo que acompanha um preset: imagem/GIF ou vídeo + ajustes visuais.
+        const extrasDeFundo = (dados) => {
+            const bruto = {};
+            if (dados && Object.prototype.hasOwnProperty.call(dados, "fundo")) bruto.fundo = dados.fundo;
+            if (dados && Object.prototype.hasOwnProperty.call(dados, "video")) bruto.video = dados.video;
+            const escurecimento = dados && (dados.escurecimento !== undefined ? dados.escurecimento : dados.escurecer);
+            const desfoque = dados && (dados.desfoque !== undefined ? dados.desfoque : dados.blur);
+            if (escurecimento !== undefined) bruto.escurecer = escurecimento;
+            if (desfoque !== undefined) bruto.blur = desfoque;
+            if (dados && dados.opacidade !== undefined) bruto.opacidade = dados.opacidade;
+            const limpo = NEUTRON.validar(bruto);
+            const saida = {};
+            if ("fundo" in limpo) saida.fundo = limpo.fundo;
+            if ("video" in limpo) saida.video = limpo.video;
+            if ("escurecer" in limpo) saida.escurecimento = limpo.escurecer;
+            if ("blur" in limpo) saida.desfoque = limpo.blur;
+            if ("opacidade" in limpo) saida.opacidade = limpo.opacidade;
+            return saida;
+        };
+        // Estado vivo do plano de fundo (o que está valendo agora em neutron-nova.json).
+        const extrasDoConfigAtual = () => {
+            const c = NEUTRON.config();
+            return extrasDeFundo({ fundo: c.fundo, video: c.video, escurecimento: c.escurecer, desfoque: c.blur, opacidade: c.opacidade });
         };
         // cores da aba Temas: valida, junta ao preset salvo, grava e reaplica o CSS (só se o tema estiver ligado)
         const aplicarPreset = async (bruto) => {
@@ -91,7 +282,9 @@
                         limpo[tema][k] = t[k].toLowerCase();
                 }
             }
-            if (!Object.keys(limpo).length)
+            // Em "Aplicar / Salvar" o plano de fundo vem do estado vivo, nunca do objeto antigo do editor.
+            const extras = dados && dados.incluirFundo ? extrasDoConfigAtual() : extrasDeFundo(dados);
+            if (!Object.keys(limpo).length && !Object.keys(extras).length)
                 return;
             let atual = {};
             try {
@@ -100,6 +293,7 @@
             catch { /* sem preset ainda: começa do que foi salvo agora */ }
             const juntado = {
                 ...atual,
+                ...extras,
                 escuro: { ...(atual.escuro || {}), ...(limpo.escuro || {}) },
                 claro: { ...(atual.claro || {}), ...(limpo.claro || {}) },
             };
@@ -110,9 +304,30 @@
             catch {
                 return;
             }
+            // A cor de destaque da configuração ativa acompanha o preset escolhido;
+            // o seletor manual em Aparência continua podendo sobrescrever depois.
+            const destaquePreset = (juntado.escuro && (juntado.escuro.destaque || juntado.escuro.principal)) || "#b49cff";
+            const parcialCfg = { cor: destaquePreset, destaque: destaquePreset };
+            const fundoPreset = {};
+            if ("fundo" in extras) fundoPreset.fundo = extras.fundo;
+            if ("video" in extras) fundoPreset.video = extras.video;
+            if ("escurecimento" in extras) fundoPreset.escurecer = extras.escurecimento;
+            if ("desfoque" in extras) fundoPreset.blur = extras.desfoque;
+            if ("opacidade" in extras) fundoPreset.opacidade = extras.opacidade;
+            if (Object.keys(fundoPreset).length) {
+                // Imagem/GIF e vídeo são exclusivos, como no restante da configuração.
+                if (fundoPreset.fundo !== undefined && fundoPreset.fundo !== "") fundoPreset.video = "";
+                else if (fundoPreset.video !== undefined && fundoPreset.video !== "") fundoPreset.fundo = "";
+                Object.assign(parcialCfg, NEUTRON.validar(fundoPreset));
+            }
+            NEUTRON.gravar(parcialCfg);
+            atualizarTitleBarOverlay();
             await tirar();
-            if (NEUTRON.config().ativo)
+            if (NEUTRON.config().ativo) {
                 await colocarNaPagina();
+                // Atualiza na hora o <style id="neutron-nova-css"> e o fundo visível, sem recarregar.
+                await aplicarCssImediato();
+            }
             avisarPagina();
         };
         const origemDe = (u) => {
@@ -142,24 +357,38 @@
             const parcial = NEUTRON.validar(bruto);
             if (!Object.keys(parcial).length || !NEUTRON.config().existe)
                 return;
-            // trocar para imagem/GIF desliga o vídeo, mesmo que a mensagem não mande video:""
-            if (parcial.fundo !== undefined && parcial.fundo !== "" && parcial.video === undefined && parcial.tipoFundo !== "video")
+            // imagem/GIF e vídeo são exclusivos: o último aplicado desliga o outro,
+            // mesmo que a mensagem não mande a chave contrária.
+            if (parcial.fundo !== undefined && parcial.fundo !== "")
                 parcial.video = "";
+            else if (parcial.video !== undefined && parcial.video !== "")
+                parcial.fundo = "";
             const antes = NEUTRON.config();
             NEUTRON.gravar(parcial);
             const depois = NEUTRON.config();
+            if (parcial.pttGlobalTecla !== undefined)
+                sincronizarPtt(depois.pttGlobalTecla);
+            atualizarTitleBarOverlay();
             await tirar();
             if (depois.ativo)
                 await Promise.all([colocarNaPagina(), colocarNaBarra()]);
-            // a CSP só libera a origem de uma imagem/vídeo nova quando a página recarrega
+            // a CSP só libera a origem de uma imagem/vídeo nova quando a página recarrega;
+            // neutron://midia já é liberado por padrão, então aplica na hora sem reload.
+            const ehMidiaLocal = (v) => /^neutron:\/\//i.test(String(v || ""));
             const recarregar = (parcial.fundo !== undefined && depois.fundo && depois.fundo !== antes.fundo &&
-                origemDe(depois.fundo) !== origemDe(antes.fundo)) ||
+                !ehMidiaLocal(depois.fundo) && origemDe(depois.fundo) !== origemDe(antes.fundo)) ||
                 (parcial.video !== undefined && depois.video && depois.video !== antes.video &&
-                    origemDe(depois.video) !== origemDe(antes.video));
+                    !ehMidiaLocal(depois.video) && origemDe(depois.video) !== origemDe(antes.video));
             if (parcial.fundo !== undefined && depois.fundo && !depois.video)
                 limparVideoDaPagina();
-            if (recarregar && !janela.isDestroyed())
-                janela.webContents.reload();
+            if (depois.ativo)
+                await aplicarCssImediato();
+            if (recarregar && !janela.isDestroyed()) {
+                if (typeof janela.webContents.reloadIgnoringCache === "function")
+                    janela.webContents.reloadIgnoringCache();
+                else
+                    janela.webContents.reload();
+            }
             else
                 avisarPagina();
         };
@@ -206,7 +435,7 @@
             chavePagina = null;
             chaveAnim = null;
             void colocarNaPagina();
-            void colocarCartao();
+            void colocarCartao().then(() => { sincronizarPtt(); atualizarTitleBarOverlay(); }).catch(() => { });
         });
         barra.webContents.on("did-finish-load", () => {
             chaveBarra = null;
@@ -249,6 +478,44 @@
                 return;
             void janela.webContents.executeJavaScript("window.__neutronChatMidia && window.__neutronChatMidia.receberUpload(" +
                 JSON.stringify(String(id || "")) + "," + JSON.stringify(String(url || "")) + ");").catch(() => null);
+        };
+        const responderMidia = (url, erro) => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents.executeJavaScript("window.__neutronMidiaLocal && window.__neutronMidiaLocal.receber(" +
+                JSON.stringify(String(url || "")) + "," + JSON.stringify(String(erro || "")) + ");").catch(() => null);
+        };
+        const avisarVideo = (msg) => {
+            if (janela.isDestroyed())
+                return;
+            void janela.webContents.executeJavaScript("(function(){var a=document.querySelector('[data-nn-video-aviso]');if(a)a.textContent=" +
+                JSON.stringify(String(msg || "")) + ";})();").catch(() => null);
+        };
+        const assinaturaMidia = (ext, buf) => {
+            if (ext === ".png") return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+            if (ext === ".jpg" || ext === ".jpeg") return buf.length > 2 && buf[0] === 0xff && buf[1] === 0xd8;
+            if (ext === ".gif") return buf.subarray(0, 4).toString("ascii") === "GIF8";
+            if (ext === ".webp") return buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+            return false;
+        };
+        const salvarMidia = (nome, buf) => {
+            const ext = nn_path.extname(String(nome || "")).toLowerCase();
+            if (![".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext))
+                return "";
+            if (!buf || !buf.length || buf.length > 25 * 1024 * 1024 || !assinaturaMidia(ext, buf))
+                return "";
+            const base = nn_path.basename(String(nome || "midia"), ext).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 60) || "midia";
+            const arquivo = base + "-" + Date.now() + ext;
+            const destino = nn_path.join(NEUTRON.arquivo("midia"), arquivo);
+            try {
+                nn_fs.mkdirSync(nn_path.dirname(destino), { recursive: true });
+                nn_fs.writeFileSync(destino, buf);
+                // file:// funciona com o webSecurity já desligado no app e evita data: gigante.
+                return nn_url.pathToFileURL(destino).toString();
+            }
+            catch {
+                return "";
+            }
         };
         const enviarParaCatbox = async (buf, nome) => {
             const grande = buf.length > 200 * 1024 * 1024;
@@ -294,26 +561,50 @@
                     const msg = JSON.parse(comando.slice(14));
                     const nome = String(msg && msg.nome || "").replace(/[^a-zA-Z0-9_-]/g, "");
                     if (!nome || nome === "neutron-nova") return;
-                    const limpo = neutronMesclarPreset(NEUTRON_PRESET_PADRAO, msg.dados);
+                    // Sempre parte do plano de fundo vivo para não salvar uma imagem antiga do editor.
+                    const limpo = { ...neutronMesclarPreset(NEUTRON_PRESET_PADRAO, msg.dados), ...extrasDoConfigAtual() };
                     nn_fs.mkdirSync(NEUTRON.arquivo("presets"), { recursive: true });
                     nn_fs.writeFileSync(NEUTRON.arquivo("presets/" + nome + ".preset.json"), JSON.stringify(limpo, null, 2), "utf8");
                     void aplicarPreset(JSON.stringify(limpo));
                 } catch { }
             }
+            else if (comando.startsWith("copiar-midia:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(13));
+                    const caminho = String(msg && msg.caminho || "");
+                    const stat = nn_fs.statSync(caminho);
+                    if (!stat.isFile() || stat.size > 25 * 1024 * 1024) { responderMidia("", "A imagem deve ter no máximo 25 MB."); return; }
+                    const url = salvarMidia(String(msg && msg.nome || nn_path.basename(caminho)), nn_fs.readFileSync(caminho));
+                    responderMidia(url, url ? "" : "Formato de imagem não suportado. Use PNG, JPG, WEBP ou GIF.");
+                } catch (err) { responderMidia("", "Não consegui ler o arquivo: " + (err && err.message ? err.message : err)); }
+            }
+            else if (comando.startsWith("salvar-midia:")) {
+                try {
+                    const msg = JSON.parse(comando.slice(13));
+                    const dados = String(msg && msg.dados || "");
+                    if (!dados) { responderMidia("", "Arquivo vazio."); return; }
+                    const url = salvarMidia(String(msg && msg.nome || "midia.png"), Buffer.from(dados, "base64"));
+                    responderMidia(url, url ? "" : "Formato de imagem não suportado. Use PNG, JPG, WEBP ou GIF.");
+                } catch (err) { responderMidia("", "Não consegui salvar a imagem: " + (err && err.message ? err.message : err)); }
+            }
             else if (comando.startsWith("salvar-video:")) {
                 try {
                     const msg = JSON.parse(comando.slice(13));
                     const ext = nn_path.extname(String(msg && msg.nome || "")).toLowerCase();
-                    if (ext !== ".mp4" && ext !== ".webm") return;
+                    if (ext !== ".mp4" && ext !== ".webm") { avisarVideo("Use um vídeo .mp4 ou .webm."); return; }
                     const dados = String(msg && msg.dados || "");
-                    if (!dados) return;
+                    if (!dados) { avisarVideo("Não recebi os dados do vídeo."); return; }
                     const buf = Buffer.from(dados, "base64");
-                    if (!buf.length || buf.length > 25 * 1024 * 1024) return;
+                    if (!buf.length || buf.length > 25 * 1024 * 1024) { avisarVideo("O vídeo deve ter no máximo 25 MB."); return; }
+                    const valido = ext === ".mp4"
+                        ? buf.subarray(4, 8).toString("ascii") === "ftyp"
+                        : buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+                    if (!valido) { avisarVideo("O arquivo não parece ser um vídeo " + ext.slice(1) + " válido."); return; }
                     const destino = NEUTRON.arquivo("fundo-custom" + ext);
                     nn_fs.mkdirSync(nn_path.dirname(destino), { recursive: true });
                     nn_fs.writeFileSync(destino, buf);
-                    void aplicarCfg({ video: destino, tipoFundo: "video" });
-                } catch { }
+                    void aplicarCfg({ video: destino, fundo: "", tipoFundo: "video" });
+                } catch (err) { avisarVideo("Não consegui salvar o vídeo: " + (err && err.message ? err.message : err)); }
             }
             else if (comando.startsWith("upload-arquivo:")) {
                 try {
